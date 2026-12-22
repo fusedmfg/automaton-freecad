@@ -11,6 +11,7 @@ from mcp.server.mcpserver import MCPServer
 from automaton_freecad import __version__
 from automaton_freecad.bridge import FreeCADBridge
 from automaton_freecad.protocol import (
+    BooleanOp,
     BoundingBoxResult,
     CreateSketchResult,
     DatumPlaneResult,
@@ -18,17 +19,25 @@ from automaton_freecad.protocol import (
     EdgeInfo,
     ExportFormat,
     ExportModelResult,
+    ExtentType,
     ExtrudeBoxResult,
     FaceInfo,
+    FeatureOperationResult,
     FeatureSummary,
     GeometryCheckResult,
+    HoleCutType,
     MassPropertiesResult,
     NormalAxis,
+    RevolveAxis,
     RotationAxis,
     SaveDocumentResult,
+    ShellJoinType,
     SketchShape,
     SketchSummary,
     StatusResult,
+    SweepMode,
+    ViewportCaptureResult,
+    ViewportView,
 )
 
 # Stdio MCP servers must never write log text to stdout.
@@ -190,13 +199,359 @@ def create_server(bridge: FreeCADBridge | None = None) -> MCPServer:
         return ExtrudeBoxResult.model_validate(data)
 
     @mcp.tool()
+    def cad_extrude_cylinder(
+        radius_mm: float,
+        height_mm: float,
+        plane: str = "TopXY",
+        center_mm: list[float] | None = None,
+        offset_mm: float = 0.0,
+        cut: bool = False,
+        symmetric: bool = False,
+        reversed: bool = False,
+        body_name: str | None = None,
+        document_name: str | None = None,
+    ) -> FeatureOperationResult:
+        """Create a cylindrical PartDesign Pad (or Pocket cut) with closed-loop verification."""
+        data = _active_bridge().call(
+            "extrude_cylinder",
+            {
+                "radius_mm": radius_mm,
+                "height_mm": height_mm,
+                "plane": plane,
+                "center_mm": center_mm if center_mm is not None else [0.0, 0.0],
+                "offset_mm": offset_mm,
+                "cut": cut,
+                "symmetric": symmetric,
+                "reversed": reversed,
+                "body_name": body_name,
+                "document_name": document_name,
+            },
+        )
+        return FeatureOperationResult.model_validate(data)
+
+    @mcp.tool()
+    def cad_extrude_from_sketch(
+        sketch_name: str,
+        length_mm: float | None = None,
+        cut: bool = False,
+        extent_type: ExtentType = "Length",
+        symmetric: bool = False,
+        reversed: bool = False,
+        body_name: str | None = None,
+        document_name: str | None = None,
+    ) -> FeatureOperationResult:
+        """Extrude (Pad) or cut (Pocket) an existing Sketcher::SketchObject."""
+        data = _active_bridge().call(
+            "extrude_from_sketch",
+            {
+                "sketch_name": sketch_name,
+                "length_mm": length_mm,
+                "cut": cut,
+                "extent_type": extent_type,
+                "symmetric": symmetric,
+                "reversed": reversed,
+                "body_name": body_name,
+                "document_name": document_name,
+            },
+        )
+        return FeatureOperationResult.model_validate(data)
+
+    @mcp.tool()
+    def cad_revolve_profile(
+        sketch_name: str,
+        axis: RevolveAxis = "Z",
+        angle_deg: float = 360.0,
+        cut: bool = False,
+        symmetric: bool = False,
+        reversed: bool = False,
+        body_name: str | None = None,
+        document_name: str | None = None,
+    ) -> FeatureOperationResult:
+        """Revolve (Revolution) or groove-cut (Groove) a sketch around an axis."""
+        data = _active_bridge().call(
+            "revolve_profile",
+            {
+                "sketch_name": sketch_name,
+                "axis": axis,
+                "angle_deg": angle_deg,
+                "cut": cut,
+                "symmetric": symmetric,
+                "reversed": reversed,
+                "body_name": body_name,
+                "document_name": document_name,
+            },
+        )
+        return FeatureOperationResult.model_validate(data)
+
+    @mcp.tool()
+    def cad_loft_profiles(
+        sketch_names: list[str],
+        ruled: bool = False,
+        closed: bool = False,
+        cut: bool = False,
+        body_name: str | None = None,
+        document_name: str | None = None,
+    ) -> FeatureOperationResult:
+        """Loft between 2 or more sketches in the same body (additive or subtractive)."""
+        data = _active_bridge().call(
+            "loft_profiles",
+            {
+                "sketch_names": sketch_names,
+                "ruled": ruled,
+                "closed": closed,
+                "cut": cut,
+                "body_name": body_name,
+                "document_name": document_name,
+            },
+        )
+        return FeatureOperationResult.model_validate(data)
+
+    @mcp.tool()
+    def cad_sweep_profile(
+        profile_sketch: str,
+        path_sketch: str,
+        mode: SweepMode = "Standard",
+        cut: bool = False,
+        body_name: str | None = None,
+        document_name: str | None = None,
+    ) -> FeatureOperationResult:
+        """Sweep a profile sketch along a path sketch (AdditivePipe or SubtractivePipe)."""
+        data = _active_bridge().call(
+            "sweep_profile",
+            {
+                "profile_sketch": profile_sketch,
+                "path_sketch": path_sketch,
+                "mode": mode,
+                "cut": cut,
+                "body_name": body_name,
+                "document_name": document_name,
+            },
+        )
+        return FeatureOperationResult.model_validate(data)
+
+    @mcp.tool()
+    def cad_create_hole(
+        diameter_mm: float,
+        through_all: bool = True,
+        depth_mm: float | None = None,
+        cut_type: HoleCutType = "None",
+        cut_diameter_mm: float | None = None,
+        cut_depth_mm: float | None = None,
+        countersink_angle_deg: float = 90.0,
+        reversed: bool = False,
+        sketch_name: str | None = None,
+        plane: str = "TopXY",
+        center_mm: list[float] | None = None,
+        offset_mm: float = 0.0,
+        body_name: str | None = None,
+        document_name: str | None = None,
+    ) -> FeatureOperationResult:
+        """Create a PartDesign::Hole (plain, counterbore, countersink, or counterdrill)."""
+        data = _active_bridge().call(
+            "create_hole",
+            {
+                "diameter_mm": diameter_mm,
+                "through_all": through_all,
+                "depth_mm": depth_mm,
+                "cut_type": cut_type,
+                "cut_diameter_mm": cut_diameter_mm,
+                "cut_depth_mm": cut_depth_mm,
+                "countersink_angle_deg": countersink_angle_deg,
+                "reversed": reversed,
+                "sketch_name": sketch_name,
+                "plane": plane,
+                "center_mm": center_mm,
+                "offset_mm": offset_mm,
+                "body_name": body_name,
+                "document_name": document_name,
+            },
+        )
+        return FeatureOperationResult.model_validate(data)
+
+    @mcp.tool()
+    def cad_fillet_edges(
+        radius_mm: float,
+        edge_names: list[str] | None = None,
+        all_edges: bool = False,
+        body_name: str | None = None,
+        document_name: str | None = None,
+    ) -> FeatureOperationResult:
+        """Apply a constant-radius PartDesign::Fillet to selected or all body edges."""
+        data = _active_bridge().call(
+            "fillet_edges",
+            {
+                "radius_mm": radius_mm,
+                "edge_names": edge_names,
+                "all_edges": all_edges,
+                "body_name": body_name,
+                "document_name": document_name,
+            },
+        )
+        return FeatureOperationResult.model_validate(data)
+
+    @mcp.tool()
+    def cad_chamfer_edges(
+        size_mm: float,
+        edge_names: list[str] | None = None,
+        all_edges: bool = False,
+        body_name: str | None = None,
+        document_name: str | None = None,
+    ) -> FeatureOperationResult:
+        """Apply an equal-distance PartDesign::Chamfer to selected or all body edges."""
+        data = _active_bridge().call(
+            "chamfer_edges",
+            {
+                "size_mm": size_mm,
+                "edge_names": edge_names,
+                "all_edges": all_edges,
+                "body_name": body_name,
+                "document_name": document_name,
+            },
+        )
+        return FeatureOperationResult.model_validate(data)
+
+    @mcp.tool()
+    def cad_shell_body(
+        thickness_mm: float,
+        face_names: list[str],
+        inward: bool = True,
+        join_type: ShellJoinType = "Arc",
+        body_name: str | None = None,
+        document_name: str | None = None,
+    ) -> FeatureOperationResult:
+        """Hollow out a body with PartDesign::Thickness by removing specified open faces."""
+        data = _active_bridge().call(
+            "shell_body",
+            {
+                "thickness_mm": thickness_mm,
+                "face_names": face_names,
+                "inward": inward,
+                "join_type": join_type,
+                "body_name": body_name,
+                "document_name": document_name,
+            },
+        )
+        return FeatureOperationResult.model_validate(data)
+
+    @mcp.tool()
+    def cad_add_draft(
+        angle_deg: float,
+        face_names: list[str],
+        neutral_plane_face: str,
+        reversed: bool = False,
+        body_name: str | None = None,
+        document_name: str | None = None,
+    ) -> FeatureOperationResult:
+        """Apply a draft angle to specified faces relative to a neutral plane face."""
+        data = _active_bridge().call(
+            "add_draft",
+            {
+                "angle_deg": angle_deg,
+                "face_names": face_names,
+                "neutral_plane_face": neutral_plane_face,
+                "reversed": reversed,
+                "body_name": body_name,
+                "document_name": document_name,
+            },
+        )
+        return FeatureOperationResult.model_validate(data)
+
+    @mcp.tool()
+    def cad_circular_pattern(
+        occurrences: int,
+        axis: RotationAxis = "Z",
+        angle_deg: float = 360.0,
+        feature_names: list[str] | None = None,
+        reversed: bool = False,
+        body_name: str | None = None,
+        document_name: str | None = None,
+    ) -> FeatureOperationResult:
+        """Pattern features radially around an origin axis (PartDesign::PolarPattern)."""
+        data = _active_bridge().call(
+            "circular_pattern",
+            {
+                "occurrences": occurrences,
+                "axis": axis,
+                "angle_deg": angle_deg,
+                "feature_names": feature_names,
+                "reversed": reversed,
+                "body_name": body_name,
+                "document_name": document_name,
+            },
+        )
+        return FeatureOperationResult.model_validate(data)
+
+    @mcp.tool()
+    def cad_linear_pattern(
+        occurrences: int,
+        length_mm: float,
+        axis: RotationAxis = "X",
+        feature_names: list[str] | None = None,
+        reversed: bool = False,
+        body_name: str | None = None,
+        document_name: str | None = None,
+    ) -> FeatureOperationResult:
+        """Pattern features linearly along an origin axis (PartDesign::LinearPattern)."""
+        data = _active_bridge().call(
+            "linear_pattern",
+            {
+                "occurrences": occurrences,
+                "length_mm": length_mm,
+                "axis": axis,
+                "feature_names": feature_names,
+                "reversed": reversed,
+                "body_name": body_name,
+                "document_name": document_name,
+            },
+        )
+        return FeatureOperationResult.model_validate(data)
+
+    @mcp.tool()
+    def cad_mirror_features(
+        mirror_plane: str = "RightYZ",
+        feature_names: list[str] | None = None,
+        body_name: str | None = None,
+        document_name: str | None = None,
+    ) -> FeatureOperationResult:
+        """Mirror features across a standard or datum plane (PartDesign::Mirrored)."""
+        data = _active_bridge().call(
+            "mirror_features",
+            {
+                "mirror_plane": mirror_plane,
+                "feature_names": feature_names,
+                "body_name": body_name,
+                "document_name": document_name,
+            },
+        )
+        return FeatureOperationResult.model_validate(data)
+
+    @mcp.tool()
+    def cad_boolean_bodies(
+        base_body: str,
+        tool_bodies: list[str],
+        operation: BooleanOp = "Fuse",
+        document_name: str | None = None,
+    ) -> FeatureOperationResult:
+        """Perform a Fuse, Cut, or Common boolean between PartDesign bodies."""
+        data = _active_bridge().call(
+            "boolean_bodies",
+            {
+                "base_body": base_body,
+                "tool_bodies": tool_bodies,
+                "operation": operation,
+                "document_name": document_name,
+            },
+        )
+        return FeatureOperationResult.model_validate(data)
+
+    @mcp.tool()
     def cad_export_model(
         output_path: str,
         format: ExportFormat | None = None,
         document_name: str | None = None,
         object_name: str | None = None,
     ) -> ExportModelResult:
-        """Export document solids to STEP, BREP, or STL and verify a non-empty output file."""
+        """Export document solids to STEP, BREP, STL, or 3MF and verify a non-empty file."""
         params: dict[str, Any] = {
             "output_path": output_path,
             "format": format,
@@ -205,6 +560,31 @@ def create_server(bridge: FreeCADBridge | None = None) -> MCPServer:
         }
         data = _active_bridge().call("export_model", params)
         return ExportModelResult.model_validate(data)
+
+    @mcp.tool()
+    def cad_capture_viewport(
+        output_path: str,
+        view: ViewportView = "isometric",
+        width: int = 640,
+        height: int = 480,
+        deflection: float = 0.25,
+        body_name: str | None = None,
+        document_name: str | None = None,
+    ) -> ViewportCaptureResult:
+        """Render a shaded headless orthographic PNG of a body via tessellation z-buffering."""
+        data = _active_bridge().call(
+            "capture_viewport",
+            {
+                "output_path": output_path,
+                "view": view,
+                "width": width,
+                "height": height,
+                "deflection": deflection,
+                "body_name": body_name,
+                "document_name": document_name,
+            },
+        )
+        return ViewportCaptureResult.model_validate(data)
 
     @mcp.tool()
     def cad_list_features(

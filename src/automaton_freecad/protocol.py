@@ -9,7 +9,14 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 PlaneName = Literal["TopXY", "FrontXZ", "RightYZ"]
 RotationAxis = Literal["X", "Y", "Z"]
 NormalAxis = Literal["+X", "-X", "+Y", "-Y", "+Z", "-Z"]
-ExportFormat = Literal["step", "brep", "stl"]
+ExportFormat = Literal["step", "brep", "stl", "3mf"]
+ExtentType = Literal["Length", "ThroughAll", "UpToFirst", "UpToLast"]
+RevolveAxis = Literal["X", "Y", "Z", "H_Axis", "V_Axis"]
+SweepMode = Literal["Standard", "Fixed", "Frenet"]
+HoleCutType = Literal["None", "Counterbore", "Countersink", "Counterdrill"]
+ShellJoinType = Literal["Arc", "Intersection"]
+BooleanOp = Literal["Fuse", "Cut", "Common"]
+ViewportView = Literal["isometric", "front", "back", "top", "bottom", "left", "right"]
 SketchShapeKind = Literal[
     "rectangle",
     "circle",
@@ -243,6 +250,33 @@ class ExtrudeBoxResult(BaseModel):
     feature_name: str
     plane: str
     verification: KernelVerification
+
+
+class FeatureOperationResult(BaseModel):
+    """Result payload returned by PartDesign solid/dress-up/pattern/boolean tools."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    document_name: str
+    body_name: str
+    feature_name: str
+    operation: str
+    verification: KernelVerification
+
+
+class ViewportCaptureResult(BaseModel):
+    """Result payload returned by ``cad_capture_viewport``."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    document_name: str
+    body_name: str
+    view: ViewportView
+    width: int
+    height: int
+    triangle_count: int
+    output_path: str
+    size_bytes: int
 
 
 class ExportModelResult(BaseModel):
