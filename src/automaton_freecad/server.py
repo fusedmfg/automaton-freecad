@@ -31,8 +31,16 @@ from automaton_freecad.protocol import (
     CreateThreadResult,
     DatumPlaneResult,
     DocumentSummary,
+    DrawingBomTableResult,
+    DrawingDimensionResult,
+    DrawingFormat,
+    DrawingResult,
+    DrawingTemplateName,
+    DrawingViewsResult,
+    DrawingViewType,
     EdgeInfo,
     EdgeSide,
+    ExportDrawingResult,
     ExportFormat,
     ExportModelResult,
     ExtentType,
@@ -897,7 +905,7 @@ def create_server(bridge: FreeCADBridge | None = None) -> MCPServer:
         body_name: str | None = None,
         document_name: str | None = None,
     ) -> SheetMetalResult:
-        """Add a bent flange along +X, -X, +Y, or -Y edge with DIN 6935 bend allowance."""
+        """Add a bent flange along +X, -X, +Y, or -Y edge with K-factor bend allowance."""
         data = _active_bridge().call(
             "sheet_metal_flange",
             {
@@ -951,6 +959,107 @@ def create_server(bridge: FreeCADBridge | None = None) -> MCPServer:
             },
         )
         return FlatPatternDxfResult.model_validate(data)
+
+    @mcp.tool()
+    def cad_new_drawing(
+        template: DrawingTemplateName = "A4_Landscape",
+        title: str = "Engineering Drawing",
+        author: str = "Automaton-FreeCAD",
+        page_name: str = "DrawingPage",
+        document_name: str | None = None,
+    ) -> DrawingResult:
+        """Create a TechDraw::DrawPage with a built-in SVG sheet template."""
+        data = _active_bridge().call(
+            "new_drawing",
+            {
+                "template": template,
+                "title": title,
+                "author": author,
+                "page_name": page_name,
+                "document_name": document_name,
+            },
+        )
+        return DrawingResult.model_validate(data)
+
+    @mcp.tool()
+    def cad_add_drawing_views(
+        source_objects: list[str],
+        views: list[DrawingViewType] | None = None,
+        scale: float | None = None,
+        page_name: str | None = None,
+        document_name: str | None = None,
+    ) -> DrawingViewsResult:
+        """Add orthographic and/or isometric TechDraw views with auto-fit scaling."""
+        data = _active_bridge().call(
+            "add_drawing_views",
+            {
+                "source_objects": source_objects,
+                "views": views,
+                "scale": scale,
+                "page_name": page_name,
+                "document_name": document_name,
+            },
+        )
+        return DrawingViewsResult.model_validate(data)
+
+    @mcp.tool()
+    def cad_add_drawing_dimension(
+        label: str,
+        value_mm: float,
+        view_name: str | None = None,
+        page_name: str | None = None,
+        document_name: str | None = None,
+    ) -> DrawingDimensionResult:
+        """Add a dimension callout annotation to a TechDraw page."""
+        data = _active_bridge().call(
+            "add_drawing_dimension",
+            {
+                "label": label,
+                "value_mm": value_mm,
+                "view_name": view_name,
+                "page_name": page_name,
+                "document_name": document_name,
+            },
+        )
+        return DrawingDimensionResult.model_validate(data)
+
+    @mcp.tool()
+    def cad_add_bom_table(
+        assembly_name: str | None = None,
+        density_g_cm3: float | None = None,
+        page_name: str | None = None,
+        document_name: str | None = None,
+    ) -> DrawingBomTableResult:
+        """Insert a grouped assembly bill-of-materials table onto a TechDraw page."""
+        data = _active_bridge().call(
+            "add_bom_table",
+            {
+                "assembly_name": assembly_name,
+                "density_g_cm3": density_g_cm3,
+                "page_name": page_name,
+                "document_name": document_name,
+            },
+        )
+        return DrawingBomTableResult.model_validate(data)
+
+    @mcp.tool()
+    def cad_export_drawing(
+        output_path: str,
+        format: DrawingFormat | None = None,
+        page_name: str | None = None,
+        document_name: str | None = None,
+    ) -> ExportDrawingResult:
+        """Export a TechDraw page to vector PDF 1.4, SVG, or DXF with HLR hidden lines."""
+        data = _active_bridge().call(
+            "export_drawing",
+            {
+                "output_path": output_path,
+                "format": format,
+                "page_name": page_name,
+                "document_name": document_name,
+            },
+        )
+        return ExportDrawingResult.model_validate(data)
 
     @mcp.tool()
     def cad_export_model(

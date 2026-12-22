@@ -73,6 +73,13 @@ from solids import (  # noqa: E402
     handle_sweep_profile,
 )
 from standards import handle_create_gear, handle_create_thread  # noqa: E402
+from techdraw import (  # noqa: E402
+    handle_add_bom_table,
+    handle_add_drawing_dimension,
+    handle_add_drawing_views,
+    handle_export_drawing,
+    handle_new_drawing,
+)
 from viewport import handle_capture_viewport  # noqa: E402
 
 PROBE_WORKBENCHES = (
@@ -152,6 +159,11 @@ HANDLERS = {
     "sheet_metal_flange": handle_sheet_metal_flange,
     "sheet_metal_hem": handle_sheet_metal_hem,
     "export_flat_pattern_dxf": handle_export_flat_pattern_dxf,
+    "new_drawing": handle_new_drawing,
+    "add_drawing_views": handle_add_drawing_views,
+    "add_drawing_dimension": handle_add_drawing_dimension,
+    "add_bom_table": handle_add_bom_table,
+    "export_drawing": handle_export_drawing,
     "export_model": handle_export_model,
     "capture_viewport": handle_capture_viewport,
     "list_features": handle_list_features,
@@ -272,5 +284,5 @@ def main() -> None:
     os._exit(0)
 
 
-if __name__ == "__main__" or "FreeCAD" in sys.modules:
+if __name__ == "__main__" or os.environ.get("AUTOMATON_FREECAD_WORKER") == "1":
     main()

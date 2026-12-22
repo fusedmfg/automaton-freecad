@@ -33,6 +33,14 @@ JointType = Literal[
 ]
 EdgeSide = Literal["+X", "-X", "+Y", "-Y"]
 BendDirection = Literal["+Z", "-Z"]
+DrawingTemplateName = Literal[
+    "A4_Landscape",
+    "A3_Landscape",
+    "ANSI_A_Landscape",
+    "ANSI_B_Landscape",
+]
+DrawingFormat = Literal["pdf", "svg", "dxf"]
+DrawingViewType = Literal["front", "back", "top", "bottom", "right", "left", "isometric"]
 SketchShapeKind = Literal[
     "rectangle",
     "circle",
@@ -513,7 +521,7 @@ class SheetMetalResult(BaseModel):
 
     document_name: str
     body_name: str
-    operation: str
+    operation: Literal["base_wall", "flange", "hem"]
     bend_allowance_mm: float
     bend_count: int
     verification: KernelVerification
@@ -544,6 +552,81 @@ class FlatPatternDxfResult(BaseModel):
     flat_width_mm: float
     bend_count: int
     bend_lines: list[BendLine]
+
+
+class DrawingResult(BaseModel):
+    """Result payload returned by ``cad_new_drawing``."""
+
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+
+    document_name: str
+    page_name: str
+    template: DrawingTemplateName
+    width_mm: float
+    height_mm: float
+    title: str
+
+
+class DrawingViewPlacement(BaseModel):
+    """Placed view summary inside a TechDraw drawing page."""
+
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+
+    name: str
+    view_type: DrawingViewType
+    x_mm: float
+    y_mm: float
+
+
+class DrawingViewsResult(BaseModel):
+    """Result payload returned by ``cad_add_drawing_views``."""
+
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+
+    document_name: str
+    page_name: str
+    scale: float
+    views_added: list[DrawingViewPlacement]
+
+
+class DrawingDimensionResult(BaseModel):
+    """Result payload returned by ``cad_add_drawing_dimension``."""
+
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+
+    document_name: str
+    page_name: str
+    annotation_name: str
+    label: str
+    value_mm: float
+    dimension_count: int
+
+
+class DrawingBomTableResult(BaseModel):
+    """Result payload returned by ``cad_add_bom_table``."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    document_name: str
+    page_name: str
+    annotation_name: str
+    row_count: int
+    total_components: int
+
+
+class ExportDrawingResult(BaseModel):
+    """Result payload returned by ``cad_export_drawing``."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    document_name: str
+    page_name: str
+    format: DrawingFormat
+    output_path: str
+    size_bytes: int
+    view_count: int
+    visible_edge_count: int
+    hidden_edge_count: int
 
 
 class ExportModelResult(BaseModel):

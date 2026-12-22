@@ -33,7 +33,16 @@ def _load_spec(body: Any) -> dict[str, Any]:
         raise ValueError(
             f"Body '{body.Name}' is not a sheet-metal body created with cad_sheet_metal_base_wall."
         )
-    return dict(json.loads(str(getattr(body, SPEC_PROP))))
+    raw = str(getattr(body, SPEC_PROP))
+    try:
+        data = json.loads(raw)
+    except json.JSONDecodeError as exc:
+        raise ValueError(
+            f"Corrupt sheet-metal specification JSON on body '{body.Name}': {exc}"
+        ) from exc
+    if not isinstance(data, dict):
+        raise ValueError(f"Sheet-metal specification on body '{body.Name}' must be a JSON object.")
+    return dict(data)
 
 
 def _save_spec(body: Any, spec: dict[str, Any]) -> None:
@@ -164,11 +173,70 @@ def _build_bend_and_leg_solid(
     return face.extrude(extrude_vec)
 
 
+def _simplify_closed_polygon(
+    pts: list[tuple[float, float]], eps: float = 1e-6
+) -> list[tuple[float, float]]:
+    """Remove duplicate adjacent and collinear vertices from a closed 2D polygon."""
+    dedup: list[tuple[float, float]] = []
+    for p in pts:
+        if not dedup or math.hypot(p[0] - dedup[-1][0], p[1] - dedup[-1][1]) > eps:
+            dedup.append(p)
+    if len(dedup) > 1 and math.hypot(dedup[0][0] - dedup[-1][0], dedup[0][1] - dedup[-1][1]) <= eps:
+        dedup.pop()
+    if len(dedup) <= 3:
+        return dedup
+
+    out: list[tuple[float, float]] = []
+    n = len(dedup)
+    for i in range(n):
+        prev_p = dedup[(i - 1) % n]
+        cur_p = dedup[i]
+        next_p = dedup[(i + 1) % n]
+        cross = (cur_p[0] - prev_p[0]) * (next_p[1] - cur_p[1]) - (cur_p[1] - prev_p[1]) * (
+            next_p[0] - cur_p[0]
+        )
+        if abs(cross) > eps:
+            out.append(cur_p)
+    return out
+
+
+def _build_flat_contour(
+    length_mm: float,
+    width_mm: float,
+    extents: dict[str, float],
+) -> list[tuple[float, float]]:
+    """Build exact notched unfolded outer contour preserving 90° corner reliefs."""
+    pos_x = extents.get("+X", 0.0)
+    neg_x = extents.get("-X", 0.0)
+    pos_y = extents.get("+Y", 0.0)
+    neg_y = extents.get("-Y", 0.0)
+
+    pts: list[tuple[float, float]] = []
+    # Bottom edge (-Y)
+    pts.append((0.0, 0.0))
+    if neg_y > 0.0:
+        pts.extend([(0.0, -neg_y), (length_mm, -neg_y), (length_mm, 0.0)])
+    else:
+        pts.append((length_mm, 0.0))
+    # Right edge (+X)
+    if pos_x > 0.0:
+        pts.extend([(length_mm + pos_x, 0.0), (length_mm + pos_x, width_mm), (length_mm, width_mm)])
+    else:
+        pts.append((length_mm, width_mm))
+    # Top edge (+Y)
+    if pos_y > 0.0:
+        pts.extend([(length_mm, width_mm + pos_y), (0.0, width_mm + pos_y), (0.0, width_mm)])
+    else:
+        pts.append((0.0, width_mm))
+    # Left edge (-X)
+    if neg_x > 0.0:
+        pts.extend([(-neg_x, width_mm), (-neg_x, 0.0)])
+
+    return _simplify_closed_polygon(pts)
+
+
 def _format_dxf_flat_pattern(
-    flat_x_min: float,
-    flat_y_min: float,
-    flat_x_max: float,
-    flat_y_max: float,
+    contour_pts: list[tuple[float, float]],
     bend_lines: list[dict[str, float | str]],
 ) -> str:
     lines: list[str] = [
@@ -176,6 +244,10 @@ def _format_dxf_flat_pattern(
         "SECTION",
         "2",
         "HEADER",
+        "9",
+        "$ACADVER",
+        "1",
+        "AC1009",  # DXF R12 (universal CAD/CAM compatibility with POLYLINE/VERTEX/SEQEND)
         "9",
         "$INSUNITS",
         "70",
@@ -186,6 +258,46 @@ def _format_dxf_flat_pattern(
         "SECTION",
         "2",
         "TABLES",
+        "0",
+        "TABLE",
+        "2",
+        "LTYPE",
+        "70",
+        "2",
+        "0",
+        "LTYPE",
+        "2",
+        "CONTINUOUS",
+        "70",
+        "0",
+        "3",
+        "Solid line",
+        "72",
+        "65",
+        "73",
+        "0",
+        "40",
+        "0.0",
+        "0",
+        "LTYPE",
+        "2",
+        "DASHED",
+        "70",
+        "0",
+        "3",
+        "Dashed __ __ __",
+        "72",
+        "65",
+        "73",
+        "2",
+        "40",
+        "6.0",
+        "49",
+        "4.0",
+        "49",
+        "-2.0",
+        "0",
+        "ENDTAB",
         "0",
         "TABLE",
         "2",
@@ -220,32 +332,38 @@ def _format_dxf_flat_pattern(
         "SECTION",
         "2",
         "ENTITIES",
-        # Closed outer perimeter LWPOLYLINE
+        # Closed outer perimeter DXF R12 POLYLINE/VERTEX/SEQEND
         "0",
-        "LWPOLYLINE",
+        "POLYLINE",
         "8",
         "OUTER",
-        "90",
-        "4",
+        "66",
+        "1",
         "70",
         "1",
         "10",
-        f"{flat_x_min:.4f}",
+        "0.0",
         "20",
-        f"{flat_y_min:.4f}",
-        "10",
-        f"{flat_x_max:.4f}",
-        "20",
-        f"{flat_y_min:.4f}",
-        "10",
-        f"{flat_x_max:.4f}",
-        "20",
-        f"{flat_y_max:.4f}",
-        "10",
-        f"{flat_x_min:.4f}",
-        "20",
-        f"{flat_y_max:.4f}",
+        "0.0",
+        "30",
+        "0.0",
     ]
+    for px, py in contour_pts:
+        lines.extend(
+            [
+                "0",
+                "VERTEX",
+                "8",
+                "OUTER",
+                "10",
+                f"{px:.4f}",
+                "20",
+                f"{py:.4f}",
+                "30",
+                "0.0",
+            ]
+        )
+    lines.extend(["0", "SEQEND", "8", "OUTER"])
     for bl in bend_lines:
         lines.extend(
             [
@@ -388,6 +506,11 @@ def _apply_bend_feature(
         )
         base_feat = body.BaseFeature
         fused = base_feat.Shape.fuse(addition)
+        if fused.isNull() or len(getattr(fused, "Solids", ())) != 1:
+            raise RuntimeError(
+                f"Sheet metal {kind} on edge '{edge_side}' did not produce a single solid "
+                f"(got {len(getattr(fused, 'Solids', ()))} solids)."
+            )
         base_feat.Shape = fused
 
         bend_allowance = math.radians(bend_angle_deg) * (bend_radius_mm + k_factor * thickness_mm)
@@ -475,31 +598,34 @@ def handle_export_flat_pattern_dxf(params: dict[str, Any]) -> dict[str, Any]:
 
     length_mm = float(spec["length_mm"])
     width_mm = float(spec["width_mm"])
-    x_min, y_min, x_max, y_max = 0.0, 0.0, length_mm, width_mm
+    extents: dict[str, float] = {}
     bend_lines: list[dict[str, float | str]] = []
 
     for b in spec["bends"]:
         side = str(b["edge_side"])
         ba = float(b["bend_allowance_mm"])
         leg = float(b["leg_length_mm"])
+        extents[side] = ba + leg
         if side == "+X":
-            bx = x_max + 0.5 * ba
+            bx = length_mm + 0.5 * ba
             bend_lines.append({"edge_side": side, "x1": bx, "y1": 0.0, "x2": bx, "y2": width_mm})
-            x_max += ba + leg
         elif side == "-X":
-            bx = x_min - 0.5 * ba
+            bx = -0.5 * ba
             bend_lines.append({"edge_side": side, "x1": bx, "y1": 0.0, "x2": bx, "y2": width_mm})
-            x_min -= ba + leg
         elif side == "+Y":
-            by = y_max + 0.5 * ba
+            by = width_mm + 0.5 * ba
             bend_lines.append({"edge_side": side, "x1": 0.0, "y1": by, "x2": length_mm, "y2": by})
-            y_max += ba + leg
         elif side == "-Y":
-            by = y_min - 0.5 * ba
+            by = -0.5 * ba
             bend_lines.append({"edge_side": side, "x1": 0.0, "y1": by, "x2": length_mm, "y2": by})
-            y_min -= ba + leg
 
-    dxf_text = _format_dxf_flat_pattern(x_min, y_min, x_max, y_max, bend_lines)
+    x_min = -extents.get("-X", 0.0)
+    x_max = length_mm + extents.get("+X", 0.0)
+    y_min = -extents.get("-Y", 0.0)
+    y_max = width_mm + extents.get("+Y", 0.0)
+
+    contour_pts = _build_flat_contour(length_mm, width_mm, extents)
+    dxf_text = _format_dxf_flat_pattern(contour_pts, bend_lines)
     out_path.parent.mkdir(parents=True, exist_ok=True)
     if out_path.exists():
         out_path.unlink()

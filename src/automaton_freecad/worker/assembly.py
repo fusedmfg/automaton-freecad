@@ -5,6 +5,8 @@ Pure stdlib + FreeCAD Assembly / JointObject / Part APIs (no third-party deps).
 
 from __future__ import annotations
 
+import math
+import re
 from pathlib import Path
 from typing import Any
 
@@ -106,12 +108,35 @@ def _component_world_shape(comp: Any) -> Any:
     return shape.copy()
 
 
+_ELEMENT_REF_RE = re.compile(r"^(Face|Edge)([1-9]\d*)$")
+_ALLOWED_COMPONENT_EXTS = frozenset({".step", ".stp", ".brep", ".brp"})
+_DISTANCE_JOINT_TYPES = frozenset({"Distance", "Slider", "Cylindrical"})
+_ANGLE_JOINT_TYPES = frozenset({"Angle", "Revolute"})
+
+
+def _rotation_from_z(vec: Any) -> Any:
+    n = FreeCAD.Vector(vec)
+    if float(n.Length) <= 1e-12:
+        return FreeCAD.Rotation()
+    n.normalize()
+    # Use Rx(180°) for antiparallel -Z so a paired flip=True (Rx(180°)) yields Identity.
+    if float(n.z) < -1.0 + 1e-9:
+        return FreeCAD.Rotation(FreeCAD.Vector(1.0, 0.0, 0.0), 180.0)
+    return FreeCAD.Rotation(FreeCAD.Vector(0.0, 0.0, 1.0), n)
+
+
 def _parse_placement(
     position_mm: Any | None,
     rotation_deg: Any | None,
+    *,
+    base_placement: Any | None = None,
 ) -> Any:
     if position_mm is None:
-        pos = FreeCAD.Vector(0.0, 0.0, 0.0)
+        pos = (
+            FreeCAD.Vector(base_placement.Base)
+            if base_placement is not None
+            else FreeCAD.Vector(0.0, 0.0, 0.0)
+        )
     else:
         if len(position_mm) != 3:
             raise ValueError("position_mm must contain exactly 3 coordinates [x, y, z].")
@@ -121,7 +146,11 @@ def _parse_placement(
             require_finite(position_mm[2], "position_mm[2]"),
         )
     if rotation_deg is None:
-        rot = FreeCAD.Rotation()
+        rot = (
+            FreeCAD.Rotation(base_placement.Rotation)
+            if base_placement is not None
+            else FreeCAD.Rotation()
+        )
     else:
         if len(rotation_deg) != 3:
             raise ValueError("rotation_deg must contain exactly 3 angles [rx, ry, rz].")
@@ -162,12 +191,19 @@ def _element_local_placement(comp: Any, element_name: str) -> tuple[Any, str]:
     if shape is None or shape.isNull():
         raise ValueError(f"Component '{comp.Name}' has no valid shape for element '{clean}'.")
 
-    # Convert world-space element geometry into component-local coordinates.
-    inv_plc = source_obj.Placement.inverse() if not is_link else FreeCAD.Placement()
+    # Convert source_obj world-space element geometry into component-local coordinates.
+    inv_plc = source_obj.Placement.inverse()
 
-    if clean.startswith("Face"):
-        idx = int(clean[4:]) - 1
-        if idx < 0 or idx >= len(shape.Faces):
+    match = _ELEMENT_REF_RE.fullmatch(clean)
+    if match is None:
+        raise ValueError(
+            f"Unsupported element reference '{clean}'. Expected FaceN, EdgeN, or empty/Origin."
+        )
+    kind, idx_str = match.group(1), match.group(2)
+    idx = int(idx_str) - 1
+
+    if kind == "Face":
+        if idx >= len(shape.Faces):
             raise ValueError(f"Face '{clean}' out of range on '{comp.Name}'.")
         face = shape.Faces[idx]
         u0, u1, v0, v1 = face.ParameterRange
@@ -175,28 +211,22 @@ def _element_local_placement(comp: Any, element_name: str) -> tuple[Any, str]:
         w_center = face.CenterOfMass
         l_center = inv_plc.multVec(w_center)
         l_normal = inv_plc.Rotation.multVec(w_normal)
-        rot = FreeCAD.Rotation(FreeCAD.Vector(0.0, 0.0, 1.0), l_normal)
+        rot = _rotation_from_z(l_normal)
         return FreeCAD.Placement(l_center, rot), subname
 
-    if clean.startswith("Edge"):
-        idx = int(clean[4:]) - 1
-        if idx < 0 or idx >= len(shape.Edges):
-            raise ValueError(f"Edge '{clean}' out of range on '{comp.Name}'.")
-        edge = shape.Edges[idx]
-        curve = edge.Curve
-        if hasattr(curve, "Center") and hasattr(curve, "Axis"):
-            l_center = inv_plc.multVec(curve.Center)
-            l_axis = inv_plc.Rotation.multVec(curve.Axis)
-        else:
-            l_center = inv_plc.multVec(edge.CenterOfMass)
-            t_mid = (edge.FirstParameter + edge.LastParameter) / 2.0
-            l_axis = inv_plc.Rotation.multVec(edge.tangentAt(t_mid))
-        rot = FreeCAD.Rotation(FreeCAD.Vector(0.0, 0.0, 1.0), l_axis)
-        return FreeCAD.Placement(l_center, rot), subname
-
-    raise ValueError(
-        f"Unsupported element reference '{clean}'. Expected FaceN, EdgeN, or empty/Origin."
-    )
+    if idx >= len(shape.Edges):
+        raise ValueError(f"Edge '{clean}' out of range on '{comp.Name}'.")
+    edge = shape.Edges[idx]
+    curve = edge.Curve
+    if hasattr(curve, "Center") and hasattr(curve, "Axis"):
+        l_center = inv_plc.multVec(curve.Center)
+        l_axis = inv_plc.Rotation.multVec(curve.Axis)
+    else:
+        l_center = inv_plc.multVec(edge.CenterOfMass)
+        t_mid = (edge.FirstParameter + edge.LastParameter) / 2.0
+        l_axis = inv_plc.Rotation.multVec(edge.tangentAt(t_mid))
+    rot = _rotation_from_z(l_axis)
+    return FreeCAD.Placement(l_center, rot), subname
 
 
 def handle_new_assembly(params: dict[str, Any]) -> dict[str, Any]:
@@ -216,6 +246,9 @@ def handle_new_assembly(params: dict[str, Any]) -> dict[str, Any]:
         jgrp = doc.addObject("Assembly::JointGroup", "Joints")
         asm.addObject(jgrp)
         doc.recompute()
+        errors = collect_state_errors(asm)
+        if errors:
+            raise RuntimeError(f"Assembly creation failed: {'; '.join(errors)}")
         doc.commitTransaction()
         tx_open = False
         return {
@@ -235,8 +268,15 @@ def handle_add_component(params: dict[str, Any]) -> dict[str, Any]:
     if bool(source_object) == bool(file_path):
         raise ValueError("Provide exactly one of source_object or file_path.")
 
-    component_name = params.get("component_name")
+    raw_comp_name = params.get("component_name")
+    component_name: str | None = None
+    if raw_comp_name is not None:
+        component_name = str(raw_comp_name).strip()
+        if not component_name:
+            raise ValueError("component_name must not be empty or whitespace.")
     use_link = bool(params.get("use_link", False))
+    if file_path and use_link:
+        raise ValueError("use_link=True is only supported with source_object, not file_path.")
     assembly_name = params.get("assembly_name")
     document_name = params.get("document_name")
     plc = _parse_placement(params.get("position_mm"), params.get("rotation_deg"))
@@ -255,8 +295,12 @@ def handle_add_component(params: dict[str, Any]) -> dict[str, Any]:
                     f"Source object '{source_object}' not found in document '{doc.Name}'."
                 )
             already_in_asm = src in getattr(asm, "Group", ())
-            if use_link or already_in_asm:
-                link_name = str(component_name or f"{src.Name}Link")
+            in_other_asm = any(
+                getattr(parent, "TypeId", "") == "Assembly::AssemblyObject" and parent != asm
+                for parent in getattr(src, "InList", ())
+            )
+            if use_link or already_in_asm or in_other_asm:
+                link_name = component_name or f"{src.Name}Link"
                 comp = doc.addObject("App::Link", link_name)
                 comp.LinkedObject = src
                 asm.addObject(comp)
@@ -264,16 +308,22 @@ def handle_add_component(params: dict[str, Any]) -> dict[str, Any]:
                 comp = src
                 asm.addObject(comp)
                 if component_name:
-                    comp.Label = str(component_name)
+                    comp.Label = component_name
         else:
             p = Path(str(file_path)).expanduser().resolve()
+            if p.suffix.lower() not in _ALLOWED_COMPONENT_EXTS:
+                allowed = ", ".join(sorted(_ALLOWED_COMPONENT_EXTS))
+                raise ValueError(
+                    f"Unsupported component file extension '{p.suffix}'. "
+                    f"Expected one of: {allowed}."
+                )
             if not p.is_file():
                 raise ValueError(f"Component file not found: {p}")
             shape = Part.Shape()
             shape.read(str(p))
-            if shape.isNull() or float(getattr(shape, "Volume", 0.0)) <= 0.0:
+            if shape.isNull() or not shape.isValid() or float(getattr(shape, "Volume", 0.0)) <= 0.0:
                 raise ValueError(f"Imported file contains no valid positive-volume solid: {p}")
-            feat_name = str(component_name or p.stem).strip()
+            feat_name = component_name or p.stem
             comp = doc.addObject("Part::Feature", feat_name)
             comp.Shape = shape
             asm.addObject(comp)
@@ -309,7 +359,8 @@ def handle_set_component_transform(params: dict[str, Any]) -> dict[str, Any]:
     comp_name = str(params["component_name"])
     assembly_name = params.get("assembly_name")
     document_name = params.get("document_name")
-    plc = _parse_placement(params.get("position_mm"), params.get("rotation_deg"))
+    position_mm = params.get("position_mm")
+    rotation_deg = params.get("rotation_deg")
 
     doc = resolve_document(str(document_name) if document_name else None)
     ensure_undo_enabled(doc)
@@ -319,6 +370,7 @@ def handle_set_component_transform(params: dict[str, Any]) -> dict[str, Any]:
     try:
         asm = _resolve_assembly(doc, str(assembly_name) if assembly_name else None)
         comp = _resolve_component(asm, comp_name)
+        plc = _parse_placement(position_mm, rotation_deg, base_placement=comp.Placement)
         comp.Placement = plc
         doc.recompute()
         w_shape = _component_world_shape(comp)
@@ -360,6 +412,10 @@ def handle_ground_component(params: dict[str, Any]) -> dict[str, Any]:
     try:
         asm = _resolve_assembly(doc, str(assembly_name) if assembly_name else None)
         comp = _resolve_component(asm, comp_name)
+        if str(comp.Name) in _grounded_names(asm):
+            raise ValueError(
+                f"Component '{comp.Name}' is already grounded in assembly '{asm.Name}'."
+            )
         jgrp = _ensure_joint_group(doc, asm)
         gj = jgrp.newObject("App::FeaturePython", f"Ground_{comp.Name}")
         JointObject.GroundedJoint(gj, comp)
@@ -394,6 +450,16 @@ def handle_add_joint(params: dict[str, Any]) -> dict[str, Any]:
     flip = bool(params.get("flip", False))
     distance_mm = require_finite(params.get("distance_mm", 0.0), "distance_mm")
     angle_deg = require_finite(params.get("angle_deg", 0.0), "angle_deg")
+    if distance_mm != 0.0 and joint_type not in _DISTANCE_JOINT_TYPES:
+        allowed_d = ", ".join(sorted(_DISTANCE_JOINT_TYPES))
+        raise ValueError(
+            f"distance_mm is only supported for joint types {allowed_d}, not '{joint_type}'."
+        )
+    if angle_deg != 0.0 and joint_type not in _ANGLE_JOINT_TYPES:
+        allowed_a = ", ".join(sorted(_ANGLE_JOINT_TYPES))
+        raise ValueError(
+            f"angle_deg is only supported for joint types {allowed_a}, not '{joint_type}'."
+        )
     joint_name = str(params.get("joint_name") or f"{joint_type}Joint").strip()
     assembly_name = params.get("assembly_name")
     document_name = params.get("document_name")
@@ -520,7 +586,7 @@ def handle_check_interference(params: dict[str, Any]) -> dict[str, Any]:
             common = shape_i.common(shape_j)
             if common is not None and not common.isNull():
                 vol = float(common.Volume)
-                if vol > tol_mm3:
+                if math.isfinite(vol) and vol > tol_mm3:
                     interferences.append(
                         {
                             "component1": name_i,
@@ -559,11 +625,13 @@ def handle_extract_bom(params: dict[str, Any]) -> dict[str, Any]:
         if w_shape is None:
             continue
         total += 1
-        part_name = (
-            str(comp.LinkedObject.Label)
+        src = (
+            comp.LinkedObject
             if getattr(comp, "TypeId", "") == "App::Link" and comp.LinkedObject is not None
-            else str(comp.Label)
+            else comp
         )
+        group_key = str(src.Name)
+        part_name = str(src.Label)
         vol = float(w_shape.Volume)
         bb = w_shape.BoundBox
         size_mm = [
@@ -571,8 +639,8 @@ def handle_extract_bom(params: dict[str, Any]) -> dict[str, Any]:
             float(bb.YMax - bb.YMin),
             float(bb.ZMax - bb.ZMin),
         ]
-        if part_name not in grouped:
-            grouped[part_name] = {
+        if group_key not in grouped:
+            grouped[group_key] = {
                 "part_name": part_name,
                 "quantity": 1,
                 "unit_volume_mm3": vol,
@@ -582,7 +650,7 @@ def handle_extract_bom(params: dict[str, Any]) -> dict[str, Any]:
                 "size_mm": size_mm,
             }
         else:
-            grouped[part_name]["quantity"] += 1
+            grouped[group_key]["quantity"] += 1
 
     return {
         "document_name": str(doc.Name),
