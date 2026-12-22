@@ -19,14 +19,20 @@ from automaton_freecad.engineering import (
     resolve_thread,
 )
 from automaton_freecad.protocol import (
+    AddComponentResult,
+    AssemblyResult,
+    BendDirection,
+    BomResult,
     BooleanOp,
     BoundingBoxResult,
+    ComponentSummary,
     CreateGearResult,
     CreateSketchResult,
     CreateThreadResult,
     DatumPlaneResult,
     DocumentSummary,
     EdgeInfo,
+    EdgeSide,
     ExportFormat,
     ExportModelResult,
     ExtentType,
@@ -34,15 +40,21 @@ from automaton_freecad.protocol import (
     FaceInfo,
     FeatureOperationResult,
     FeatureSummary,
+    FlatPatternDxfResult,
     GearSpecResult,
     GearStandardName,
     GeometryCheckResult,
+    GroundResult,
     HoleCutType,
+    InterferenceCheckResult,
+    JointResult,
+    JointType,
     MassPropertiesResult,
     NormalAxis,
     RevolveAxis,
     RotationAxis,
     SaveDocumentResult,
+    SheetMetalResult,
     ShellJoinType,
     SketchShape,
     SketchSummary,
@@ -693,6 +705,252 @@ def create_server(bridge: FreeCADBridge | None = None) -> MCPServer:
             spec=GearSpecResult.model_validate(asdict(spec)),
             verification=data["verification"],
         )
+
+    @mcp.tool()
+    def cad_new_assembly(
+        name: str = "Assembly",
+        document_name: str | None = None,
+    ) -> AssemblyResult:
+        """Create a native FreeCAD 1.x / 26.x Assembly::AssemblyObject with a JointGroup."""
+        data = _active_bridge().call(
+            "new_assembly",
+            {"name": name, "document_name": document_name},
+        )
+        return AssemblyResult.model_validate(data)
+
+    @mcp.tool()
+    def cad_add_component(
+        source_object: str | None = None,
+        file_path: str | None = None,
+        component_name: str | None = None,
+        use_link: bool = False,
+        position_mm: list[float] | None = None,
+        rotation_deg: list[float] | None = None,
+        assembly_name: str | None = None,
+        document_name: str | None = None,
+    ) -> AddComponentResult:
+        """Add an in-document object (or App::Link) or external STEP/BREP file to an assembly."""
+        data = _active_bridge().call(
+            "add_component",
+            {
+                "source_object": source_object,
+                "file_path": file_path,
+                "component_name": component_name,
+                "use_link": use_link,
+                "position_mm": position_mm,
+                "rotation_deg": rotation_deg,
+                "assembly_name": assembly_name,
+                "document_name": document_name,
+            },
+        )
+        return AddComponentResult.model_validate(data)
+
+    @mcp.tool()
+    def cad_set_component_transform(
+        component_name: str,
+        position_mm: list[float] | None = None,
+        rotation_deg: list[float] | None = None,
+        assembly_name: str | None = None,
+        document_name: str | None = None,
+    ) -> ComponentSummary:
+        """Update an assembly component's world position and XYZ Euler rotation."""
+        data = _active_bridge().call(
+            "set_component_transform",
+            {
+                "component_name": component_name,
+                "position_mm": position_mm,
+                "rotation_deg": rotation_deg,
+                "assembly_name": assembly_name,
+                "document_name": document_name,
+            },
+        )
+        return ComponentSummary.model_validate(data)
+
+    @mcp.tool()
+    def cad_ground_component(
+        component_name: str,
+        assembly_name: str | None = None,
+        document_name: str | None = None,
+    ) -> GroundResult:
+        """Fix an assembly component in space via a native GroundedJoint."""
+        data = _active_bridge().call(
+            "ground_component",
+            {
+                "component_name": component_name,
+                "assembly_name": assembly_name,
+                "document_name": document_name,
+            },
+        )
+        return GroundResult.model_validate(data)
+
+    @mcp.tool()
+    def cad_add_joint(
+        component1: str,
+        component2: str,
+        element1: str = "",
+        element2: str = "",
+        joint_type: JointType = "Fixed",
+        flip: bool = False,
+        distance_mm: float = 0.0,
+        angle_deg: float = 0.0,
+        joint_name: str | None = None,
+        assembly_name: str | None = None,
+        document_name: str | None = None,
+    ) -> JointResult:
+        """Constrain two assembly components using a native FreeCAD Assembly joint and solve."""
+        data = _active_bridge().call(
+            "add_joint",
+            {
+                "component1": component1,
+                "component2": component2,
+                "element1": element1,
+                "element2": element2,
+                "joint_type": joint_type,
+                "flip": flip,
+                "distance_mm": distance_mm,
+                "angle_deg": angle_deg,
+                "joint_name": joint_name,
+                "assembly_name": assembly_name,
+                "document_name": document_name,
+            },
+        )
+        return JointResult.model_validate(data)
+
+    @mcp.tool()
+    def cad_list_components(
+        assembly_name: str | None = None,
+        document_name: str | None = None,
+    ) -> list[ComponentSummary]:
+        """List all solid components in an assembly with ground state and world transforms."""
+        data = _active_bridge().call(
+            "list_components",
+            {"assembly_name": assembly_name, "document_name": document_name},
+        )
+        return [ComponentSummary.model_validate(c) for c in data]
+
+    @mcp.tool()
+    def cad_check_interference(
+        clearance_tolerance_mm3: float = 1e-3,
+        assembly_name: str | None = None,
+        document_name: str | None = None,
+    ) -> InterferenceCheckResult:
+        """Check every component pair in an assembly for volumetric interference."""
+        data = _active_bridge().call(
+            "check_interference",
+            {
+                "clearance_tolerance_mm3": clearance_tolerance_mm3,
+                "assembly_name": assembly_name,
+                "document_name": document_name,
+            },
+        )
+        return InterferenceCheckResult.model_validate(data)
+
+    @mcp.tool()
+    def cad_extract_bom(
+        density_g_cm3: float | None = None,
+        assembly_name: str | None = None,
+        document_name: str | None = None,
+    ) -> BomResult:
+        """Extract a grouped bill of materials with quantities, volumes, and optional mass."""
+        data = _active_bridge().call(
+            "extract_bom",
+            {
+                "density_g_cm3": density_g_cm3,
+                "assembly_name": assembly_name,
+                "document_name": document_name,
+            },
+        )
+        return BomResult.model_validate(data)
+
+    @mcp.tool()
+    def cad_sheet_metal_base_wall(
+        length_mm: float,
+        width_mm: float,
+        thickness_mm: float,
+        bend_radius_mm: float | None = None,
+        k_factor: float = 0.40,
+        body_name: str | None = None,
+        document_name: str | None = None,
+    ) -> SheetMetalResult:
+        """Create a parametric sheet-metal base wall with bend radius and K-factor metadata."""
+        data = _active_bridge().call(
+            "sheet_metal_base_wall",
+            {
+                "length_mm": length_mm,
+                "width_mm": width_mm,
+                "thickness_mm": thickness_mm,
+                "bend_radius_mm": bend_radius_mm,
+                "k_factor": k_factor,
+                "body_name": body_name,
+                "document_name": document_name,
+            },
+        )
+        return SheetMetalResult.model_validate(data)
+
+    @mcp.tool()
+    def cad_sheet_metal_flange(
+        edge_side: EdgeSide,
+        flange_length_mm: float,
+        bend_angle_deg: float = 90.0,
+        bend_radius_mm: float | None = None,
+        direction: BendDirection = "+Z",
+        body_name: str | None = None,
+        document_name: str | None = None,
+    ) -> SheetMetalResult:
+        """Add a bent flange along +X, -X, +Y, or -Y edge with DIN 6935 bend allowance."""
+        data = _active_bridge().call(
+            "sheet_metal_flange",
+            {
+                "edge_side": edge_side,
+                "flange_length_mm": flange_length_mm,
+                "bend_angle_deg": bend_angle_deg,
+                "bend_radius_mm": bend_radius_mm,
+                "direction": direction,
+                "body_name": body_name,
+                "document_name": document_name,
+            },
+        )
+        return SheetMetalResult.model_validate(data)
+
+    @mcp.tool()
+    def cad_sheet_metal_hem(
+        edge_side: EdgeSide,
+        hem_length_mm: float,
+        bend_radius_mm: float | None = None,
+        direction: BendDirection = "+Z",
+        body_name: str | None = None,
+        document_name: str | None = None,
+    ) -> SheetMetalResult:
+        """Add a 180-degree return safety hem along +X, -X, +Y, or -Y edge."""
+        data = _active_bridge().call(
+            "sheet_metal_hem",
+            {
+                "edge_side": edge_side,
+                "hem_length_mm": hem_length_mm,
+                "bend_radius_mm": bend_radius_mm,
+                "direction": direction,
+                "body_name": body_name,
+                "document_name": document_name,
+            },
+        )
+        return SheetMetalResult.model_validate(data)
+
+    @mcp.tool()
+    def cad_export_flat_pattern_dxf(
+        output_path: str,
+        body_name: str | None = None,
+        document_name: str | None = None,
+    ) -> FlatPatternDxfResult:
+        """Unfold a sheet-metal body using its K-factor and export an ASCII flat-pattern DXF."""
+        data = _active_bridge().call(
+            "export_flat_pattern_dxf",
+            {
+                "output_path": output_path,
+                "body_name": body_name,
+                "document_name": document_name,
+            },
+        )
+        return FlatPatternDxfResult.model_validate(data)
 
     @mcp.tool()
     def cad_export_model(

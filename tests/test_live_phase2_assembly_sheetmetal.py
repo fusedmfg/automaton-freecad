@@ -1,0 +1,329 @@
+"""Live headless FreeCAD tests for Phase 2 Batch 1: Assembly & Sheet Metal."""
+
+from __future__ import annotations
+
+import math
+import os
+from pathlib import Path
+
+import pytest
+
+from automaton_freecad.bridge import FreeCADBridge
+from automaton_freecad.discovery import discover_freecad_cmd
+from automaton_freecad.protocol import (
+    AddComponentResult,
+    AssemblyResult,
+    BomResult,
+    ComponentSummary,
+    DocumentSummary,
+    FaceInfo,
+    FlatPatternDxfResult,
+    GeometryCheckResult,
+    GroundResult,
+    InterferenceCheckResult,
+    JointResult,
+    SheetMetalResult,
+    ViewportCaptureResult,
+)
+
+
+def _require_freecad() -> None:
+    inst = discover_freecad_cmd()
+    live_required = os.environ.get("AUTOMATON_FREECAD_LIVE_TESTS") == "1"
+    if inst is None:
+        if live_required:
+            pytest.fail("AUTOMATON_FREECAD_LIVE_TESTS=1 is set, but FreeCADCmd could not be found.")
+        pytest.skip("FreeCADCmd not installed (set AUTOMATON_FREECAD_LIVE_TESTS=1 to require).")
+
+
+@pytest.mark.live_freecad
+def test_live_assembly_ground_joint_interference_and_bom() -> None:
+    _require_freecad()
+    bridge = FreeCADBridge()
+    try:
+        doc = DocumentSummary.model_validate(bridge.call("new_document", {"name": "AsmDoc"}))
+        bridge.call(
+            "extrude_box",
+            {
+                "length_mm": 40.0,
+                "width_mm": 40.0,
+                "height_mm": 10.0,
+                "body_name": "BaseBlock",
+                "document_name": doc.name,
+            },
+        )
+        bridge.call(
+            "extrude_box",
+            {
+                "length_mm": 20.0,
+                "width_mm": 20.0,
+                "height_mm": 10.0,
+                "body_name": "TopBlock",
+                "document_name": doc.name,
+            },
+        )
+
+        asm = AssemblyResult.model_validate(
+            bridge.call("new_assembly", {"name": "GearboxAsm", "document_name": doc.name})
+        )
+        c_base = AddComponentResult.model_validate(
+            bridge.call(
+                "add_component",
+                {
+                    "source_object": "BaseBlock",
+                    "assembly_name": asm.assembly_name,
+                    "document_name": doc.name,
+                },
+            )
+        )
+        c_top = AddComponentResult.model_validate(
+            bridge.call(
+                "add_component",
+                {
+                    "source_object": "TopBlock",
+                    "position_mm": [100.0, 100.0, 100.0],
+                    "assembly_name": asm.assembly_name,
+                    "document_name": doc.name,
+                },
+            )
+        )
+        ground = GroundResult.model_validate(
+            bridge.call(
+                "ground_component",
+                {
+                    "component_name": c_base.component_name,
+                    "assembly_name": asm.assembly_name,
+                    "document_name": doc.name,
+                },
+            )
+        )
+        assert ground.grounded is True
+
+        base_top_face = FaceInfo.model_validate(
+            bridge.call(
+                "query_faces",
+                {
+                    "body_name": "BaseBlock",
+                    "document_name": doc.name,
+                    "normal_axis": "+Z",
+                },
+            )[0]
+        )
+        top_bot_face = FaceInfo.model_validate(
+            bridge.call(
+                "query_faces",
+                {
+                    "body_name": "TopBlock",
+                    "document_name": doc.name,
+                    "normal_axis": "-Z",
+                },
+            )[0]
+        )
+
+        joint = JointResult.model_validate(
+            bridge.call(
+                "add_joint",
+                {
+                    "component1": c_base.component_name,
+                    "component2": c_top.component_name,
+                    "element1": base_top_face.name,
+                    "element2": top_bot_face.name,
+                    "joint_type": "Fixed",
+                    "flip": True,
+                    "assembly_name": asm.assembly_name,
+                    "document_name": doc.name,
+                },
+            )
+        )
+        assert joint.solve_status == 0
+        # TopBlock (20x20x10) must sit flush centered on BaseBlock (40x40x10) -> (10, 10, 10)
+        assert joint.component2_position_mm[2] == pytest.approx(10.0, abs=0.1)
+
+        # Touching faces must NOT report volumetric interference
+        touch_check = InterferenceCheckResult.model_validate(
+            bridge.call(
+                "check_interference",
+                {"assembly_name": asm.assembly_name, "document_name": doc.name},
+            )
+        )
+        assert touch_check.has_interference is False
+
+        # Move an unconstrained TopBlock link to (10, 10, 5) -> 20x20x5 = 2000 mm^3 overlap
+        c_overlap = AddComponentResult.model_validate(
+            bridge.call(
+                "add_component",
+                {
+                    "source_object": "TopBlock",
+                    "use_link": True,
+                    "position_mm": [80.0, 0.0, 0.0],
+                    "assembly_name": asm.assembly_name,
+                    "document_name": doc.name,
+                },
+            )
+        )
+        moved = ComponentSummary.model_validate(
+            bridge.call(
+                "set_component_transform",
+                {
+                    "component_name": c_overlap.component_name,
+                    "position_mm": [10.0, 10.0, 5.0],
+                    "assembly_name": asm.assembly_name,
+                    "document_name": doc.name,
+                },
+            )
+        )
+        assert moved.position_mm == pytest.approx([10.0, 10.0, 5.0], abs=1e-3)
+
+        overlap_check = InterferenceCheckResult.model_validate(
+            bridge.call(
+                "check_interference",
+                {"assembly_name": asm.assembly_name, "document_name": doc.name},
+            )
+        )
+        assert overlap_check.has_interference is True
+        base_overlap = next(
+            p
+            for p in overlap_check.interferences
+            if {p.component1, p.component2} == {c_base.component_name, c_overlap.component_name}
+        )
+        assert base_overlap.overlap_volume_mm3 == pytest.approx(2000.0, rel=1e-3)
+
+        # Verify grouped BOM (1 BaseBlock + 2 TopBlock instances)
+        bom = BomResult.model_validate(
+            bridge.call(
+                "extract_bom",
+                {
+                    "density_g_cm3": 7.85,
+                    "assembly_name": asm.assembly_name,
+                    "document_name": doc.name,
+                },
+            )
+        )
+        assert bom.total_components == 3
+        assert bom.unique_parts == 2
+        top_item = next(i for i in bom.items if i.part_name == "TopBlock")
+        assert top_item.quantity == 2
+        assert top_item.unit_mass_grams == pytest.approx(4000.0 * 7.85 / 1000.0, rel=1e-3)
+
+        bridge.call("close_document", {"name": doc.name})
+    finally:
+        bridge.close()
+
+
+@pytest.mark.live_freecad
+def test_live_sheet_metal_flanges_hem_and_flat_pattern_dxf(tmp_path: Path) -> None:
+    _require_freecad()
+    bridge = FreeCADBridge()
+    try:
+        doc = DocumentSummary.model_validate(bridge.call("new_document", {"name": "SheetDoc"}))
+        base = SheetMetalResult.model_validate(
+            bridge.call(
+                "sheet_metal_base_wall",
+                {
+                    "length_mm": 100.0,
+                    "width_mm": 60.0,
+                    "thickness_mm": 2.0,
+                    "bend_radius_mm": 2.0,
+                    "k_factor": 0.40,
+                    "body_name": "Chassis",
+                    "document_name": doc.name,
+                },
+            )
+        )
+        assert base.verification.valid is True
+        assert base.verification.volume_mm3 == pytest.approx(12000.0, rel=1e-4)
+
+        f1 = SheetMetalResult.model_validate(
+            bridge.call(
+                "sheet_metal_flange",
+                {
+                    "edge_side": "+X",
+                    "flange_length_mm": 25.0,
+                    "bend_angle_deg": 90.0,
+                    "body_name": "Chassis",
+                    "document_name": doc.name,
+                },
+            )
+        )
+        assert f1.verification.valid is True
+        assert f1.verification.volume_mm3 > base.verification.volume_mm3
+
+        f2 = SheetMetalResult.model_validate(
+            bridge.call(
+                "sheet_metal_flange",
+                {
+                    "edge_side": "-X",
+                    "flange_length_mm": 25.0,
+                    "bend_angle_deg": 90.0,
+                    "body_name": "Chassis",
+                    "document_name": doc.name,
+                },
+            )
+        )
+        assert f2.verification.valid is True
+        assert f2.verification.volume_mm3 > f1.verification.volume_mm3
+
+        hem = SheetMetalResult.model_validate(
+            bridge.call(
+                "sheet_metal_hem",
+                {
+                    "edge_side": "+Y",
+                    "hem_length_mm": 10.0,
+                    "body_name": "Chassis",
+                    "document_name": doc.name,
+                },
+            )
+        )
+        assert hem.verification.valid is True
+        assert hem.bend_count == 3
+        assert hem.verification.volume_mm3 > f2.verification.volume_mm3
+
+        chk = GeometryCheckResult.model_validate(
+            bridge.call(
+                "check_geometry",
+                {"body_name": "Chassis", "document_name": doc.name, "run_bop_check": True},
+            )
+        )
+        assert chk.valid is True
+
+        dxf_path = tmp_path / "chassis_flat.dxf"
+        dxf = FlatPatternDxfResult.model_validate(
+            bridge.call(
+                "export_flat_pattern_dxf",
+                {
+                    "output_path": str(dxf_path),
+                    "body_name": "Chassis",
+                    "document_name": doc.name,
+                },
+            )
+        )
+        expected_ba90 = (math.pi / 2.0) * (2.0 + 0.40 * 2.0)
+        assert dxf.bend_count == 3
+        assert dxf.flat_length_mm == pytest.approx(100.0 + 2.0 * (25.0 + expected_ba90), rel=1e-4)
+        content = dxf_path.read_text(encoding="ascii")
+        assert "LWPOLYLINE" in content
+        assert "OUTER" in content
+        assert "BEND_LINES" in content
+        assert "EOF" in content
+
+        png_path = tmp_path / "chassis_iso.png"
+        shot = ViewportCaptureResult.model_validate(
+            bridge.call(
+                "capture_viewport",
+                {
+                    "output_path": str(png_path),
+                    "view": "isometric",
+                    "width": 400,
+                    "height": 300,
+                    "body_name": "Chassis",
+                    "document_name": doc.name,
+                },
+            )
+        )
+        assert shot.size_bytes > 500
+        from test_live_phase1_solids import _assert_png_has_shaded_geometry
+
+        _assert_png_has_shaded_geometry(png_path)
+        bridge.call("close_document", {"name": doc.name})
+    finally:
+        bridge.close()

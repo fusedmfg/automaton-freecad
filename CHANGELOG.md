@@ -9,6 +9,9 @@ with PEP 440 pre-release tags (`0.1.0a1`).
 ## [Unreleased]
 
 ### Added
+- **Phase 2 Batch 1 — Native Assembly & Sheet Metal (12 new tools, 49 total):**
+  - Native FreeCAD 1.x / 26.x `Assembly` workbench tools: `cad_new_assembly`, `cad_add_component` (in-doc, `App::Link`, or STEP/BREP import), `cad_set_component_transform`, `cad_ground_component`, `cad_add_joint` (Fixed/Revolute/Cylindrical/Slider/Ball/Distance/Parallel/Perpendicular/Angle + `asm.solve()`), `cad_list_components`, `cad_check_interference`, `cad_extract_bom`.
+  - Parametric sheet-metal tools (zero external addon required): `cad_sheet_metal_base_wall`, `cad_sheet_metal_flange` (DIN 6935 bend allowance), `cad_sheet_metal_hem` (180° return hem), `cad_export_flat_pattern_dxf` (ASCII DXF `OUTER` + `BEND_LINES`).
 - **Phase 1 Batch 3 — ISO/ANSI Standards Engines (5 new tools, 37 total):**
   - Pure-Python ISO 68-1 / ISO 261 Metric and ANSI / ASME B1.1 Unified thread calculator (`cad_calculate_thread`, `cad_list_standard_threads`) and physical helical 3D thread builder (`cad_create_thread` via `PartDesign::SubtractiveHelix`).
   - Pure-Python ISO 53 / DIN 3960 and ANSI / AGMA 2001 involute spur/helical gear engine with DIN 6885 keyway lookup and mating center distance (`cad_calculate_gear`) and 3D gear builder (`cad_create_gear`).
