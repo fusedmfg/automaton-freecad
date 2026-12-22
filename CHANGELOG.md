@@ -9,6 +9,12 @@ with PEP 440 pre-release tags (`0.1.0a1`).
 ## [Unreleased]
 
 ### Added
+- **Phase 1 Batch 1 (11 new tools, 17 total):**
+  - Modularized pure-stdlib FreeCAD worker (`common`, `documents`, `sketches`, `inspection`, `solids`, `interchange`).
+  - Document & datum plane tools: `cad_open_document`, `cad_save_document` (`.FCStd` round-trip with non-empty check), `cad_create_datum_plane` (offset + angled `PartDesign::Plane`).
+  - Sketcher tools: `cad_create_sketch` (multi-loop `rectangle`, `circle`, `ellipse`, `polygon`, `slot`, `spline`, `polyline`) and `cad_list_sketches`.
+  - Inspection & verification tools: `cad_list_features`, `cad_query_faces` (surface/normal/area filters), `cad_query_edges` (curve/length/Z filters), `cad_get_mass_properties` (volume, area, CoM, inertia, optional density/mass), `cad_get_bounding_box`, `cad_check_geometry` (B-rep validity + BOP check).
+  - Updated `cad_extrude_box` to also accept custom `PartDesign::Plane` names.
 - Phase 0 project scaffold (`pyproject.toml`, `uv.lock`, MIT license, governance, and CI).
 - Cross-platform `FreeCADCmd` discovery (`AUTOMATON_FREECAD_BIN`, `PATH`, Windows/macOS/Linux standard install directories).
 - Persistent authenticated loopback TCP JSON-RPC bridge (`127.0.0.1:0` + 256-bit per-session bearer token) with stdout/stderr ring-buffer capture, automatic crash recovery, and clean shutdown.
