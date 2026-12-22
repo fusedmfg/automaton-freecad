@@ -56,6 +56,7 @@ from solids import (  # noqa: E402
     handle_shell_body,
     handle_sweep_profile,
 )
+from standards import handle_create_gear, handle_create_thread  # noqa: E402
 from viewport import handle_capture_viewport  # noqa: E402
 
 PROBE_WORKBENCHES = (
@@ -71,7 +72,7 @@ PROBE_WORKBENCHES = (
 
 
 def _send_json(sock: socket.socket, payload: dict[str, Any]) -> None:
-    encoded = (json.dumps(payload) + "\n").encode("utf-8")
+    encoded = (json.dumps(payload, allow_nan=False) + "\n").encode("utf-8")
     sock.sendall(encoded)
 
 
@@ -121,6 +122,8 @@ HANDLERS = {
     "linear_pattern": handle_linear_pattern,
     "mirror_features": handle_mirror_features,
     "boolean_bodies": handle_boolean_bodies,
+    "create_thread": handle_create_thread,
+    "create_gear": handle_create_gear,
     "export_model": handle_export_model,
     "capture_viewport": handle_capture_viewport,
     "list_features": handle_list_features,
@@ -138,6 +141,8 @@ def main() -> None:
     token = os.environ["AUTOMATON_FREECAD_TOKEN"]
 
     sock = socket.create_connection((host, port), timeout=15.0)
+    # Disarm the connect timeout so an idle persistent worker never self-terminates.
+    sock.settimeout(None)
     rfile = sock.makefile("r", encoding="utf-8", newline="\n")
 
     try:
@@ -156,10 +161,37 @@ def main() -> None:
             line = line.strip()
             if not line:
                 continue
-            req = json.loads(line)
+            try:
+                req = json.loads(line)
+                if not isinstance(req, dict):
+                    raise ValueError("RPC request frame must be a JSON object.")
+            except Exception as exc:
+                _send_json(
+                    sock,
+                    {
+                        "id": None,
+                        "error": {
+                            "type": "ParseError",
+                            "message": f"Invalid JSON-RPC request: {exc}",
+                        },
+                    },
+                )
+                continue
             req_id = req.get("id")
             method = req.get("method")
             params = req.get("params") or {}
+            if not isinstance(params, dict):
+                _send_json(
+                    sock,
+                    {
+                        "id": req_id,
+                        "error": {
+                            "type": "InvalidParams",
+                            "message": "RPC params must be a JSON object.",
+                        },
+                    },
+                )
+                continue
             if method == "shutdown":
                 _send_json(sock, {"id": req_id, "result": {"bye": True}})
                 break
@@ -180,17 +212,29 @@ def main() -> None:
                 result = handler(params)
                 _send_json(sock, {"id": req_id, "result": result})
             except Exception as exc:
-                _send_json(
-                    sock,
-                    {
-                        "id": req_id,
-                        "error": {
-                            "type": exc.__class__.__name__,
-                            "message": str(exc),
-                            "traceback": traceback.format_exc(),
+                try:
+                    _send_json(
+                        sock,
+                        {
+                            "id": req_id,
+                            "error": {
+                                "type": exc.__class__.__name__,
+                                "message": str(exc),
+                                "traceback": traceback.format_exc(),
+                            },
                         },
-                    },
-                )
+                    )
+                except ValueError as ser_exc:
+                    _send_json(
+                        sock,
+                        {
+                            "id": req_id,
+                            "error": {
+                                "type": "SerializationError",
+                                "message": f"Failed to serialize RPC response: {ser_exc}",
+                            },
+                        },
+                    )
     finally:
         with contextlib.suppress(Exception):
             rfile.close()

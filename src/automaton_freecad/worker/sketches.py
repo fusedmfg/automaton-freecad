@@ -9,9 +9,13 @@ import FreeCAD
 import Part
 import Sketcher
 from common import (
+    abort_transaction_safely,
     attach_to_plane,
     collect_state_errors,
     ensure_undo_enabled,
+    require_finite,
+    require_positive,
+    require_strict_int,
     resolve_body,
     resolve_document,
     resolve_plane_in_body,
@@ -41,13 +45,19 @@ def _add_closed_polygon_segments(sketch: Any, points: list[Any], *, closed: bool
         )
 
 
+def _require_center2d(spec: dict[str, Any]) -> tuple[float, float]:
+    center = spec.get("center_mm")
+    if center is None:
+        return (0.0, 0.0)
+    if len(center) != 2:
+        raise ValueError("center_mm must contain exactly 2 coordinates [x, y].")
+    return (require_finite(center[0], "center_mm[0]"), require_finite(center[1], "center_mm[1]"))
+
+
 def _add_rectangle(sketch: Any, spec: dict[str, Any]) -> None:
-    w = float(spec["width_mm"])
-    h = float(spec["height_mm"])
-    if w <= 0.0 or h <= 0.0:
-        raise ValueError("Rectangle width_mm and height_mm must be positive.")
-    center = spec.get("center_mm") or [0.0, 0.0]
-    cx, cy = float(center[0]), float(center[1])
+    w = require_positive(spec["width_mm"], "width_mm")
+    h = require_positive(spec["height_mm"], "height_mm")
+    cx, cy = _require_center2d(spec)
     centered = bool(spec.get("centered", True))
     x0 = cx - w / 2.0 if centered else cx
     y0 = cy - h / 2.0 if centered else cy
@@ -61,27 +71,21 @@ def _add_rectangle(sketch: Any, spec: dict[str, Any]) -> None:
 
 
 def _add_circle(sketch: Any, spec: dict[str, Any]) -> None:
-    r = float(spec["radius_mm"])
-    if r <= 0.0:
-        raise ValueError("Circle radius_mm must be positive.")
-    center = spec.get("center_mm") or [0.0, 0.0]
-    cx, cy = float(center[0]), float(center[1])
+    r = require_positive(spec["radius_mm"], "radius_mm")
+    cx, cy = _require_center2d(spec)
     sketch.addGeometry(
         Part.Circle(FreeCAD.Vector(cx, cy, 0.0), FreeCAD.Vector(0.0, 0.0, 1.0), r), False
     )
 
 
 def _add_ellipse(sketch: Any, spec: dict[str, Any]) -> None:
-    major = float(spec["major_radius_mm"])
-    minor = float(spec["minor_radius_mm"])
-    if major <= 0.0 or minor <= 0.0:
-        raise ValueError("Ellipse major_radius_mm and minor_radius_mm must be positive.")
-    angle_deg = float(spec.get("angle_deg", 0.0))
+    major = require_positive(spec["major_radius_mm"], "major_radius_mm")
+    minor = require_positive(spec["minor_radius_mm"], "minor_radius_mm")
+    angle_deg = require_finite(spec.get("angle_deg", 0.0), "angle_deg")
     if minor > major:
         major, minor = minor, major
         angle_deg += 90.0
-    center = spec.get("center_mm") or [0.0, 0.0]
-    cx, cy = float(center[0]), float(center[1])
+    cx, cy = _require_center2d(spec)
     theta = math.radians(angle_deg)
     s1 = FreeCAD.Vector(cx + major * math.cos(theta), cy + major * math.sin(theta), 0.0)
     s2 = FreeCAD.Vector(cx - minor * math.sin(theta), cy + minor * math.cos(theta), 0.0)
@@ -90,15 +94,12 @@ def _add_ellipse(sketch: Any, spec: dict[str, Any]) -> None:
 
 
 def _add_polygon(sketch: Any, spec: dict[str, Any]) -> None:
-    sides = int(spec["sides"])
-    r = float(spec["radius_mm"])
+    sides = require_strict_int(spec["sides"], "sides")
+    r = require_positive(spec["radius_mm"], "radius_mm")
     if sides < 3:
         raise ValueError("Polygon sides must be >= 3.")
-    if r <= 0.0:
-        raise ValueError("Polygon radius_mm must be positive.")
-    center = spec.get("center_mm") or [0.0, 0.0]
-    cx, cy = float(center[0]), float(center[1])
-    rot = math.radians(float(spec.get("rotation_deg", 0.0)))
+    cx, cy = _require_center2d(spec)
+    rot = math.radians(require_finite(spec.get("rotation_deg", 0.0), "rotation_deg"))
     pts = [
         FreeCAD.Vector(
             cx + r * math.cos(rot + 2.0 * math.pi * i / sides),
@@ -111,13 +112,12 @@ def _add_polygon(sketch: Any, spec: dict[str, Any]) -> None:
 
 
 def _add_slot(sketch: Any, spec: dict[str, Any]) -> None:
-    length = float(spec["length_mm"])
-    width = float(spec["width_mm"])
-    if width <= 0.0 or length <= width:
+    length = require_positive(spec["length_mm"], "length_mm")
+    width = require_positive(spec["width_mm"], "width_mm")
+    if length <= width:
         raise ValueError("Slot requires width_mm > 0 and length_mm > width_mm.")
-    center = spec.get("center_mm") or [0.0, 0.0]
-    cx, cy = float(center[0]), float(center[1])
-    theta = math.radians(float(spec.get("angle_deg", 0.0)))
+    cx, cy = _require_center2d(spec)
+    theta = math.radians(require_finite(spec.get("angle_deg", 0.0), "angle_deg"))
     r = width / 2.0
     h = (length - width) / 2.0
 
@@ -199,6 +199,7 @@ def handle_create_sketch(params: dict[str, Any]) -> dict[str, Any]:
     ensure_undo_enabled(doc)
 
     doc.openTransaction("CreateSketch")
+    tx_open = True
     try:
         body = resolve_body(
             doc,
@@ -223,13 +224,12 @@ def handle_create_sketch(params: dict[str, Any]) -> dict[str, Any]:
         if sketch.GeometryCount <= 0:
             errors.append(f"{sketch.Name}: sketch contains no geometry.")
         if errors:
-            doc.abortTransaction()
-            doc.recompute()
             raise RuntimeError(f"Sketch creation failed and rolled back: {'; '.join(errors)}")
 
         wires = list(sketch.Shape.Wires) if sketch.Shape and not sketch.Shape.isNull() else []
         closed_count = sum(1 for w in wires if w.isClosed())
         doc.commitTransaction()
+        tx_open = False
         return {
             "document_name": str(doc.Name),
             "body_name": str(body.Name),
@@ -242,11 +242,8 @@ def handle_create_sketch(params: dict[str, Any]) -> dict[str, Any]:
             "state": [str(s) for s in getattr(sketch, "State", ())],
         }
     except Exception:
-        try:
-            doc.abortTransaction()
-            doc.recompute()
-        except Exception:
-            pass
+        if tx_open:
+            abort_transaction_safely(doc)
         raise
 
 

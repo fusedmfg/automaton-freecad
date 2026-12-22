@@ -1,8 +1,9 @@
-"""Unit tests verifying MCPServer registration of all 32 Phase 1 tools."""
+"""Unit tests verifying MCPServer registration and mock-bridge tool invocations (37 tools)."""
 
 from __future__ import annotations
 
 import asyncio
+from typing import Any
 
 from automaton_freecad.server import create_server
 
@@ -31,6 +32,11 @@ EXPECTED_TOOLS = {
     "cad_linear_pattern",
     "cad_mirror_features",
     "cad_boolean_bodies",
+    "cad_calculate_thread",
+    "cad_list_standard_threads",
+    "cad_create_thread",
+    "cad_calculate_gear",
+    "cad_create_gear",
     "cad_export_model",
     "cad_capture_viewport",
     "cad_list_features",
@@ -42,8 +48,85 @@ EXPECTED_TOOLS = {
 }
 
 
+class _RecordingBridge:
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, dict[str, Any]]] = []
+
+    def call(self, method: str, params: dict[str, Any] | None = None) -> Any:
+        payload = dict(params or {})
+        self.calls.append((method, payload))
+        if method == "extrude_box":
+            return {
+                "document_name": "Doc",
+                "body_name": "Body",
+                "sketch_name": "Sketch",
+                "feature_name": "Pad",
+                "plane": payload["plane"],
+                "verification": {
+                    "valid": True,
+                    "feature_name": "Pad",
+                    "feature_state": ["Up-to-date"],
+                    "volume_mm3": 1000.0,
+                    "surface_area_mm2": 600.0,
+                    "bounding_box_mm": {
+                        "x_min": 0.0,
+                        "y_min": 0.0,
+                        "z_min": 0.0,
+                        "x_max": 10.0,
+                        "y_max": 10.0,
+                        "z_max": 10.0,
+                    },
+                    "recompute_errors": [],
+                },
+            }
+        raise AssertionError(f"Unexpected RPC method: {method}")
+
+
 def test_create_server_registers_all_expected_tools() -> None:
     server = create_server()
     tools = asyncio.run(server.list_tools())
     registered = {t.name for t in tools}
     assert registered == EXPECTED_TOOLS
+    assert len(registered) == 37
+
+
+def test_server_forwards_extrude_box_and_runs_pure_python_calculators() -> None:
+    bridge = _RecordingBridge()
+    server = create_server(bridge=bridge)  # type: ignore[arg-type]
+
+    # Pure-Python standards tools never call the bridge
+    thread_call = asyncio.run(server.call_tool("cad_calculate_thread", {"designation": "M12"}))
+    assert not thread_call.is_error
+    assert thread_call.structured_content is not None
+    assert thread_call.structured_content["pitch_mm"] == 1.75
+    assert bridge.calls == []
+
+    gear_call = asyncio.run(
+        server.call_tool("cad_calculate_gear", {"teeth": 24, "module_or_dp": 2.0})
+    )
+    assert not gear_call.is_error
+    assert gear_call.structured_content is not None
+    assert gear_call.structured_content["pitch_diameter_mm"] == 48.0
+    assert bridge.calls == []
+
+    # Mutating tool forwards exact arguments and validates Pydantic result
+    box_call = asyncio.run(
+        server.call_tool(
+            "cad_extrude_box",
+            {
+                "length_mm": 10.0,
+                "width_mm": 10.0,
+                "height_mm": 10.0,
+                "plane": "FrontXZ",
+                "origin_mm": [1.0, 2.0, 3.0],
+            },
+        )
+    )
+    assert len(bridge.calls) == 1
+    method, params = bridge.calls[0]
+    assert method == "extrude_box"
+    assert params["plane"] == "FrontXZ"
+    assert params["origin_mm"] == [1.0, 2.0, 3.0]
+    assert not box_call.is_error
+    assert box_call.structured_content is not None
+    assert box_call.structured_content["verification"]["valid"] is True

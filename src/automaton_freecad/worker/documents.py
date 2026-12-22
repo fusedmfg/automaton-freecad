@@ -7,9 +7,11 @@ from typing import Any
 
 import FreeCAD
 from common import (
+    abort_transaction_safely,
     attach_to_plane,
     collect_state_errors,
     ensure_undo_enabled,
+    require_finite,
     resolve_body,
     resolve_document,
     resolve_plane_in_body,
@@ -71,6 +73,8 @@ def handle_save_document(params: dict[str, Any]) -> dict[str, Any]:
         if not target.suffix:
             target = target.with_suffix(".FCStd")
         target.parent.mkdir(parents=True, exist_ok=True)
+        if target.exists():
+            target.unlink()
         doc.saveAs(str(target))
     else:
         existing = str(getattr(doc, "FileName", "") or "").strip()
@@ -79,7 +83,10 @@ def handle_save_document(params: dict[str, Any]) -> dict[str, Any]:
                 f"Document '{doc.Name}' has not been saved yet; provide file_path to save."
             )
         target = Path(existing).resolve()
+        prev_mtime = target.stat().st_mtime_ns if target.exists() else None
         doc.save()
+        if prev_mtime is not None and target.exists() and target.stat().st_mtime_ns < prev_mtime:
+            raise RuntimeError(f"Save did not update file: {target}")
 
     if not target.is_file():
         raise RuntimeError(f"Save did not create file: {target}")
@@ -104,8 +111,8 @@ def handle_close_document(params: dict[str, Any]) -> dict[str, Any]:
 
 def handle_create_datum_plane(params: dict[str, Any]) -> dict[str, Any]:
     base_plane = str(params.get("base_plane") or "TopXY")
-    offset_mm = float(params.get("offset_mm", 0.0))
-    angle_deg = float(params.get("angle_deg", 0.0))
+    offset_mm = require_finite(params.get("offset_mm", 0.0), "offset_mm")
+    angle_deg = require_finite(params.get("angle_deg", 0.0), "angle_deg")
     rotation_axis = str(params.get("rotation_axis") or "X").upper()
     plane_name = str(params.get("plane_name") or "DatumPlane").strip()
     body_name = params.get("body_name")
@@ -118,6 +125,7 @@ def handle_create_datum_plane(params: dict[str, Any]) -> dict[str, Any]:
     ensure_undo_enabled(doc)
 
     doc.openTransaction("CreateDatumPlane")
+    tx_open = True
     try:
         body = resolve_body(
             doc,
@@ -137,13 +145,12 @@ def handle_create_datum_plane(params: dict[str, Any]) -> dict[str, Any]:
 
         errors = collect_state_errors(dp)
         if errors:
-            doc.abortTransaction()
-            doc.recompute()
             raise RuntimeError(f"Datum plane creation failed and rolled back: {'; '.join(errors)}")
 
         placement = dp.Placement
         normal = placement.Rotation.multVec(FreeCAD.Vector(0.0, 0.0, 1.0))
         doc.commitTransaction()
+        tx_open = False
         return {
             "document_name": str(doc.Name),
             "body_name": str(body.Name),
@@ -156,9 +163,6 @@ def handle_create_datum_plane(params: dict[str, Any]) -> dict[str, Any]:
             "normal": vec_to_list(normal),
         }
     except Exception:
-        try:
-            doc.abortTransaction()
-            doc.recompute()
-        except Exception:
-            pass
+        if tx_open:
+            abort_transaction_safely(doc)
         raise

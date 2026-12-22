@@ -106,10 +106,10 @@ def _run_configure(client: str, *, local: bool) -> int:
         args = ["automaton-freecad"]
 
     if normalized == "codex":
-        args_toml = ", ".join(f'"{a}"' for a in args)
+        args_toml = ", ".join(json.dumps(a) for a in args)
         print(f"# MCP configuration snippet for '{normalized}' (~/.codex/config.toml):")
         print("[mcp_servers.automaton-freecad]")
-        print(f'command = "{command}"')
+        print(f"command = {json.dumps(command)}")
         print(f"args = [{args_toml}]")
         return 0
 

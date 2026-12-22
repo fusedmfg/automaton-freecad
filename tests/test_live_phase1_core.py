@@ -269,7 +269,7 @@ def test_inspection_suite_on_box() -> None:
         assert mass.mass_grams == pytest.approx(2.7, rel=1e-5)
         assert mass.center_of_mass_mm == pytest.approx([10.0, 5.0, 2.5], abs=1e-5)
         assert mass.principal_moments_mm5 == pytest.approx(
-            [10416.6667, 35416.6667, 41666.6667], rel=1e-4
+            [41666.6667, 35416.6667, 10416.6667], rel=1e-4
         )
 
         bbox = BoundingBoxResult.model_validate(
@@ -290,6 +290,63 @@ def test_inspection_suite_on_box() -> None:
         assert check.face_count == 6
         assert check.edge_count == 12
         assert check.vertex_count == 8
+
+        # Asymmetric L-shape: true principal moments differ from global diagonal inertia
+        l_sk = bridge.call(
+            "create_sketch",
+            {
+                "body_name": "LBody",
+                "sketch_name": "LSk",
+                "document_name": doc.name,
+                "shapes": [
+                    {
+                        "kind": "polyline",
+                        "closed": True,
+                        "points_mm": [
+                            [0.0, 0.0],
+                            [20.0, 0.0],
+                            [20.0, 5.0],
+                            [5.0, 5.0],
+                            [5.0, 15.0],
+                            [0.0, 15.0],
+                        ],
+                    }
+                ],
+            },
+        )
+        bridge.call(
+            "extrude_from_sketch",
+            {
+                "sketch_name": l_sk["sketch_name"],
+                "length_mm": 5.0,
+                "body_name": "LBody",
+                "document_name": doc.name,
+            },
+        )
+        l_mass = MassPropertiesResult.model_validate(
+            bridge.call("get_mass_properties", {"body_name": "LBody", "document_name": doc.name})
+        )
+        assert l_mass.principal_moments_mm5 == pytest.approx([39062.5, 32812.5, 9375.0], rel=1e-3)
+
+        # Non-XY extrude_box transforms world origin_mm into FrontXZ local frame
+        xz_box = bridge.call(
+            "extrude_box",
+            {
+                "length_mm": 12.0,
+                "width_mm": 8.0,
+                "height_mm": 6.0,
+                "plane": "FrontXZ",
+                "origin_mm": [10.0, 20.0, 30.0],
+                "body_name": "XZBox",
+                "document_name": doc.name,
+            },
+        )
+        xz_bb = xz_box["verification"]["bounding_box_mm"]
+        assert xz_bb["x_min"] == pytest.approx(10.0, abs=1e-3)
+        assert xz_bb["y_min"] == pytest.approx(20.0, abs=1e-3) or xz_bb["y_max"] == pytest.approx(
+            20.0, abs=1e-3
+        )
+        assert xz_bb["z_min"] == pytest.approx(30.0, abs=1e-3)
 
         bridge.call("close_document", {"name": doc.name})
     finally:

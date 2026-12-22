@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import math
 import os
+import struct
+import zlib
 from pathlib import Path
 
 import pytest
@@ -11,6 +13,7 @@ import pytest
 from automaton_freecad.bridge import FreeCADBridge
 from automaton_freecad.discovery import discover_freecad_cmd
 from automaton_freecad.protocol import (
+    BridgeError,
     DocumentSummary,
     ExportModelResult,
     FaceInfo,
@@ -18,6 +21,42 @@ from automaton_freecad.protocol import (
     GeometryCheckResult,
     ViewportCaptureResult,
 )
+
+
+def _assert_png_has_shaded_geometry(
+    png_path: Path, bg_rgb: tuple[int, int, int] = (245, 247, 250)
+) -> None:
+    data = png_path.read_bytes()
+    assert data[:8] == b"\x89PNG\r\n\x1a\n"
+    pos = 8
+    width = 0
+    height = 0
+    idat = bytearray()
+    while pos < len(data):
+        length = struct.unpack(">I", data[pos : pos + 4])[0]
+        tag = data[pos + 4 : pos + 8]
+        payload = data[pos + 8 : pos + 8 + length]
+        pos += 12 + length
+        if tag == b"IHDR":
+            width, height = struct.unpack(">II", payload[:8])
+        elif tag == b"IDAT":
+            idat.extend(payload)
+        elif tag == b"IEND":
+            break
+    raw = zlib.decompress(bytes(idat))
+    stride = width * 3 + 1
+    non_bg = 0
+    distinct_colors: set[tuple[int, int, int]] = set()
+    for y in range(height):
+        row = raw[y * stride + 1 : (y + 1) * stride]
+        for x in range(0, len(row), 3):
+            px = (row[x], row[x + 1], row[x + 2])
+            if px != bg_rgb:
+                non_bg += 1
+                distinct_colors.add(px)
+    frac = non_bg / (width * height)
+    assert 0.05 < frac < 0.95, f"Unexpected foreground coverage: {frac:.3f}"
+    assert len(distinct_colors) >= 3, f"Expected shaded colors, got {len(distinct_colors)}"
 
 
 def _require_freecad() -> None:
@@ -61,6 +100,21 @@ def test_cylinder_and_concentric_bore_cut() -> None:
         assert bore.verification.volume_mm3 == pytest.approx(
             math.pi * (100.0 - 25.0) * 20.0, rel=1e-4
         )
+
+        # Off-part missed cut must fail delta verification and roll back cleanly
+        with pytest.raises(BridgeError):
+            bridge.call(
+                "extrude_cylinder",
+                {
+                    "radius_mm": 3.0,
+                    "height_mm": 5.0,
+                    "center_mm": [200.0, 200.0],
+                    "offset_mm": 20.0,
+                    "cut": True,
+                    "body_name": cyl.body_name,
+                    "document_name": doc.name,
+                },
+            )
         bridge.call("close_document", {"name": doc.name})
     finally:
         bridge.close()
@@ -637,7 +691,7 @@ def test_export_3mf_and_capture_viewport_png(tmp_path: Path) -> None:
         assert shot.view == "isometric"
         assert shot.size_bytes > 500
         assert shot.triangle_count >= 12
-        assert path_png.read_bytes()[:8] == b"\x89PNG\r\n\x1a\n"
+        _assert_png_has_shaded_geometry(path_png)
         bridge.call("close_document", {"name": doc.name})
     finally:
         bridge.close()

@@ -12,7 +12,7 @@ import zlib
 from pathlib import Path
 from typing import Any
 
-from common import resolve_body, resolve_document
+from common import require_positive, require_strict_int, resolve_body, resolve_document
 
 # Unit direction vectors pointing FROM origin TO camera.
 VIEW_DIRECTIONS: dict[str, tuple[float, float, float]] = {
@@ -92,13 +92,11 @@ def handle_capture_viewport(params: dict[str, Any]) -> dict[str, Any]:
         supported = ", ".join(sorted(VIEW_DIRECTIONS))
         raise ValueError(f"Unsupported view '{view}'. Expected one of: {supported}.")
 
-    width = int(params.get("width", 640))
-    height = int(params.get("height", 480))
-    deflection = float(params.get("deflection", 0.25))
+    width = require_strict_int(params.get("width", 640), "width")
+    height = require_strict_int(params.get("height", 480), "height")
+    deflection = require_positive(params.get("deflection", 0.25), "deflection")
     if width < 32 or height < 32 or width > 4096 or height > 4096:
         raise ValueError("width and height must be in [32, 4096].")
-    if deflection <= 0.0:
-        raise ValueError("deflection must be positive.")
 
     doc = resolve_document(str(params["document_name"]) if params.get("document_name") else None)
     body = resolve_body(
@@ -156,7 +154,7 @@ def handle_capture_viewport(params: dict[str, Any]) -> dict[str, Any]:
     cy = 0.5 * height
 
     rgb = bytearray(_BG_RGB * (width * height))
-    zbuf = array.array("f", [-1e30]) * (width * height)
+    zbuf = array.array("f", [float("-inf")]) * (width * height)
 
     world_pts = [(float(p.x), float(p.y), float(p.z)) for p in verts_raw]
 

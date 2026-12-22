@@ -9,6 +9,16 @@ with PEP 440 pre-release tags (`0.1.0a1`).
 ## [Unreleased]
 
 ### Added
+- **Phase 1 Batch 3 — ISO/ANSI Standards Engines (5 new tools, 37 total):**
+  - Pure-Python ISO 68-1 / ISO 261 Metric and ANSI / ASME B1.1 Unified thread calculator (`cad_calculate_thread`, `cad_list_standard_threads`) and physical helical 3D thread builder (`cad_create_thread` via `PartDesign::SubtractiveHelix`).
+  - Pure-Python ISO 53 / DIN 3960 and ANSI / AGMA 2001 involute spur/helical gear engine with DIN 6885 keyway lookup and mating center distance (`cad_calculate_gear`) and 3D gear builder (`cad_create_gear`).
+- **Phase 1 Cold-Context Adversarial Audit Hardening:**
+  - Disarmed idle socket timeout (`sock.settimeout(None)`) in `freecad_worker.py` and detached subprocess `stdin=subprocess.DEVNULL` in `bridge.py`.
+  - Added strict JSON (`allow_nan=False`), `ParseError` handling, `ValidationError` stream cleanup, `atexit.unregister`, and pipe closing in `bridge.py` / `freecad_worker.py`.
+  - Added geometric delta checks (`increase`/`decrease`/`change`) and `math.isfinite` validation to `verify_feature()`, and eliminated double `abortTransaction()` calls across all worker handlers.
+  - Transformed world `origin_mm` into plane-local `(u, v, offset)` frame in `cad_extrude_box` for non-XY planes (`FrontXZ`/`RightYZ`).
+  - Switched `cad_get_mass_properties` to true `PrincipalProperties["Moments"]` (rotation-invariant).
+  - Corrected ISO 68-1 external/internal cutter flat widths (`P/12` external root, `P/16` internal root), helical gear profile-shift transverse tooth thickness (`tan(alpha_n)`), negative `helix_angle_deg` sign handling, pointed-tooth involute truncation, DIN 6885 bore bounds, export format/extension agreement, strict `SketchShape` fields, and Windows TOML escaping for `codex --local`.
 - **Phase 1 Batch 2 (15 new tools, 32 total):**
   - PartDesign solids & dress-ups: `cad_extrude_cylinder`, `cad_extrude_from_sketch` (Pad/Pocket), `cad_revolve_profile` (Revolution/Groove), `cad_loft_profiles`, `cad_sweep_profile`, `cad_create_hole` (plain/counterbore/countersink/counterdrill), `cad_fillet_edges`, `cad_chamfer_edges`, `cad_shell_body`, `cad_add_draft`, `cad_circular_pattern`, `cad_linear_pattern`, `cad_mirror_features`, `cad_boolean_bodies` (Fuse/Cut/Common).
   - Explicit `BaseFeature` + `body.Tip` wiring and Tip verification on transform features (`PolarPattern`, `LinearPattern`, `Mirrored`) to avoid FreeCAD 26.3 silent no-ops.

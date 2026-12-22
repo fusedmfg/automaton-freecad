@@ -4,16 +4,26 @@ from __future__ import annotations
 
 import logging
 import sys
+from dataclasses import asdict
 from typing import Any
 
 from mcp.server.mcpserver import MCPServer
 
 from automaton_freecad import __version__
 from automaton_freecad.bridge import FreeCADBridge
+from automaton_freecad.engineering import (
+    calculate_gear,
+    generate_helical_cut_profile_mm,
+    generate_involute_profile_mm,
+    list_standard_threads,
+    resolve_thread,
+)
 from automaton_freecad.protocol import (
     BooleanOp,
     BoundingBoxResult,
+    CreateGearResult,
     CreateSketchResult,
+    CreateThreadResult,
     DatumPlaneResult,
     DocumentSummary,
     EdgeInfo,
@@ -24,6 +34,8 @@ from automaton_freecad.protocol import (
     FaceInfo,
     FeatureOperationResult,
     FeatureSummary,
+    GearSpecResult,
+    GearStandardName,
     GeometryCheckResult,
     HoleCutType,
     MassPropertiesResult,
@@ -36,6 +48,8 @@ from automaton_freecad.protocol import (
     SketchSummary,
     StatusResult,
     SweepMode,
+    ThreadFilter,
+    ThreadSpecResult,
     ViewportCaptureResult,
     ViewportView,
 )
@@ -543,6 +557,142 @@ def create_server(bridge: FreeCADBridge | None = None) -> MCPServer:
             },
         )
         return FeatureOperationResult.model_validate(data)
+
+    @mcp.tool()
+    def cad_calculate_thread(designation: str) -> ThreadSpecResult:
+        """Calculate ISO 68-1/261 Metric or ANSI/ASME B1.1 Unified screw thread geometry."""
+        spec = resolve_thread(designation)
+        return ThreadSpecResult.model_validate(asdict(spec))
+
+    @mcp.tool()
+    def cad_list_standard_threads(standard: ThreadFilter = "all") -> list[str]:
+        """List standard ISO Metric and/or ANSI Unified screw thread designations."""
+        return list_standard_threads(standard)
+
+    @mcp.tool()
+    def cad_create_thread(
+        designation: str,
+        thread_length_mm: float,
+        internal: bool = False,
+        axial_start_mm: float = 0.0,
+        left_handed: bool = False,
+        body_name: str | None = None,
+        document_name: str | None = None,
+    ) -> CreateThreadResult:
+        """Cut a physical 3D helical ISO/ANSI thread onto a cylindrical shaft or bore."""
+        spec = resolve_thread(designation)
+        profile = generate_helical_cut_profile_mm(
+            spec,
+            internal=internal,
+            axial_start_mm=axial_start_mm,
+        )
+        data = _active_bridge().call(
+            "create_thread",
+            {
+                "designation": spec.designation,
+                "profile_rz_mm": [[r, z] for r, z in profile],
+                "pitch_mm": spec.pitch_mm,
+                "thread_length_mm": thread_length_mm,
+                "left_handed": left_handed,
+                "body_name": body_name,
+                "document_name": document_name,
+            },
+        )
+        return CreateThreadResult(
+            document_name=str(data["document_name"]),
+            body_name=str(data["body_name"]),
+            feature_name=str(data["feature_name"]),
+            spec=ThreadSpecResult.model_validate(asdict(spec)),
+            verification=data["verification"],
+        )
+
+    @mcp.tool()
+    def cad_calculate_gear(
+        teeth: int,
+        module_or_dp: float,
+        face_width_mm: float = 10.0,
+        standard: GearStandardName = "ISO",
+        pressure_angle_deg: float = 20.0,
+        helix_angle_deg: float = 0.0,
+        left_hand_helix: bool = False,
+        profile_shift: float = 0.0,
+        backlash_mm: float = 0.0,
+        bore_diameter_mm: float | None = None,
+        include_keyway: bool = False,
+        mating_teeth: int | None = None,
+    ) -> GearSpecResult:
+        """Calculate ISO 53 / DIN 3960 or ANSI / AGMA 2001 spur or helical gear geometry."""
+        spec = calculate_gear(
+            teeth=teeth,
+            module_or_dp=module_or_dp,
+            face_width_mm=face_width_mm,
+            standard=standard,
+            pressure_angle_deg=pressure_angle_deg,
+            helix_angle_deg=helix_angle_deg,
+            left_hand_helix=left_hand_helix,
+            profile_shift=profile_shift,
+            backlash_mm=backlash_mm,
+            bore_diameter_mm=bore_diameter_mm,
+            include_keyway=include_keyway,
+            mating_teeth=mating_teeth,
+        )
+        return GearSpecResult.model_validate(asdict(spec))
+
+    @mcp.tool()
+    def cad_create_gear(
+        teeth: int,
+        module_or_dp: float,
+        face_width_mm: float = 10.0,
+        standard: GearStandardName = "ISO",
+        pressure_angle_deg: float = 20.0,
+        helix_angle_deg: float = 0.0,
+        left_hand_helix: bool = False,
+        profile_shift: float = 0.0,
+        backlash_mm: float = 0.0,
+        bore_diameter_mm: float | None = None,
+        include_keyway: bool = False,
+        mating_teeth: int | None = None,
+        points_per_flank: int = 6,
+        body_name: str | None = None,
+        document_name: str | None = None,
+    ) -> CreateGearResult:
+        """Build a 3D involute spur or helical gear with optional bore and DIN 6885 keyway."""
+        spec = calculate_gear(
+            teeth=teeth,
+            module_or_dp=module_or_dp,
+            face_width_mm=face_width_mm,
+            standard=standard,
+            pressure_angle_deg=pressure_angle_deg,
+            helix_angle_deg=helix_angle_deg,
+            left_hand_helix=left_hand_helix,
+            profile_shift=profile_shift,
+            backlash_mm=backlash_mm,
+            bore_diameter_mm=bore_diameter_mm,
+            include_keyway=include_keyway,
+            mating_teeth=mating_teeth,
+        )
+        perimeter = generate_involute_profile_mm(spec, points_per_flank=points_per_flank)
+        data = _active_bridge().call(
+            "create_gear",
+            {
+                "perimeter_xy_mm": [[x, y] for x, y in perimeter],
+                "face_width_mm": spec.face_width_mm,
+                "helical_lead_mm": spec.helical_lead_mm,
+                "left_hand_helix": spec.left_hand_helix,
+                "bore_diameter_mm": spec.bore_diameter_mm,
+                "keyway_width_mm": spec.keyway_width_mm,
+                "keyway_depth_mm": spec.keyway_depth_mm,
+                "body_name": body_name,
+                "document_name": document_name,
+            },
+        )
+        return CreateGearResult(
+            document_name=str(data["document_name"]),
+            body_name=str(data["body_name"]),
+            feature_name=str(data["feature_name"]),
+            spec=GearSpecResult.model_validate(asdict(spec)),
+            verification=data["verification"],
+        )
 
     @mcp.tool()
     def cad_export_model(
