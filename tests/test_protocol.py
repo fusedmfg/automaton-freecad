@@ -11,6 +11,7 @@ from automaton_freecad.protocol import (
     KernelVerification,
     RpcRequest,
     RpcResponse,
+    SketchShape,
     WorkerHello,
 )
 
@@ -70,3 +71,39 @@ def test_bridge_error_carries_remote_details() -> None:
     assert str(err) == "boom"
     assert err.error_type == "RuntimeError"
     assert err.remote_traceback == "trace"
+
+
+@pytest.mark.parametrize(
+    "spec",
+    [
+        {"kind": "rectangle", "width_mm": 20.0, "height_mm": 10.0},
+        {"kind": "circle", "radius_mm": 5.0},
+        {"kind": "ellipse", "major_radius_mm": 10.0, "minor_radius_mm": 4.0, "angle_deg": 30.0},
+        {"kind": "polygon", "sides": 6, "radius_mm": 8.0},
+        {"kind": "slot", "length_mm": 25.0, "width_mm": 8.0},
+        {"kind": "spline", "points_mm": [[0.0, 0.0], [5.0, 5.0], [10.0, 0.0]], "closed": True},
+        {"kind": "polyline", "points_mm": [[0.0, 0.0], [10.0, 0.0]], "closed": False},
+    ],
+)
+def test_sketch_shape_valid_kinds(spec: dict[str, object]) -> None:
+    shape = SketchShape.model_validate(spec)
+    assert shape.kind == spec["kind"]
+
+
+@pytest.mark.parametrize(
+    "bad_spec",
+    [
+        {"kind": "rectangle", "width_mm": -5.0, "height_mm": 10.0},
+        {"kind": "rectangle", "width_mm": 5.0},
+        {"kind": "circle", "radius_mm": 0.0},
+        {"kind": "ellipse", "major_radius_mm": 10.0},
+        {"kind": "polygon", "sides": 2, "radius_mm": 8.0},
+        {"kind": "slot", "length_mm": 8.0, "width_mm": 8.0},
+        {"kind": "spline", "points_mm": [[0.0, 0.0], [5.0, 5.0]], "closed": True},
+        {"kind": "polyline", "points_mm": [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]], "closed": False},
+        {"kind": "circle", "radius_mm": 5.0, "center_mm": [0.0]},
+    ],
+)
+def test_sketch_shape_rejects_invalid_specs(bad_spec: dict[str, object]) -> None:
+    with pytest.raises(ValidationError):
+        SketchShape.model_validate(bad_spec)
