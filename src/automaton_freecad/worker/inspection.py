@@ -8,6 +8,8 @@ from common import (
     NORMAL_AXIS_VECTORS,
     bbox_to_dict,
     collect_state_errors,
+    require_finite,
+    require_positive,
     resolve_body,
     resolve_document,
     vec_to_list,
@@ -117,7 +119,9 @@ def handle_query_edges(params: dict[str, Any]) -> list[dict[str, Any]]:
     min_len = params.get("min_length_mm")
     max_len = params.get("max_length_mm")
     z_mm = params.get("z_mm")
-    z_tol = float(params.get("z_tolerance_mm", 0.05))
+    z_tol = require_finite(params.get("z_tolerance_mm", 0.05), "z_tolerance_mm")
+    if z_tol < 0.0:
+        raise ValueError("z_tolerance_mm must be non-negative.")
 
     out: list[dict[str, Any]] = []
     for idx, edge in enumerate(shape.Edges, start=1):
@@ -163,19 +167,26 @@ def handle_get_mass_properties(params: dict[str, Any]) -> dict[str, Any]:
     mass_grams: float | None = None
     volume_mm3 = float(shape.Volume)
     if density is not None:
-        density_val = float(density)
-        if density_val <= 0.0:
-            raise ValueError("density_g_cm3 must be positive.")
+        density_val = require_positive(density, "density_g_cm3")
         # 1 cm^3 = 1000 mm^3
         mass_grams = volume_mm3 * density_val / 1000.0
 
-    moi = shape.MatrixOfInertia
+    # True principal moments of inertia (invariant under part rotation).
+    pp_target = shape
+    if not hasattr(pp_target, "PrincipalProperties") and getattr(shape, "Solids", ()):
+        pp_target = shape.Solids[0]
+    pp = getattr(pp_target, "PrincipalProperties", None)
+    if pp and "Moments" in pp:
+        principal_moments = sorted((float(m) for m in pp["Moments"]), reverse=True)
+    else:
+        moi = shape.MatrixOfInertia
+        principal_moments = sorted((float(moi.A11), float(moi.A22), float(moi.A33)), reverse=True)
     return {
         "body_name": str(body.Name),
         "volume_mm3": volume_mm3,
         "surface_area_mm2": float(shape.Area),
         "center_of_mass_mm": vec_to_list(shape.CenterOfMass),
-        "principal_moments_mm5": [float(moi.A11), float(moi.A22), float(moi.A33)],
+        "principal_moments_mm5": principal_moments,
         "density_g_cm3": density_val,
         "mass_grams": mass_grams,
         "bounding_box_mm": bbox_to_dict(shape.BoundBox),
@@ -213,15 +224,23 @@ def handle_check_geometry(params: dict[str, Any]) -> dict[str, Any]:
         except Exception as exc:
             bop_errors.append(f"{exc.__class__.__name__}: {exc}")
 
+    solid_count = len(shape.Solids)
+    volume_mm3 = float(shape.Volume)
+    if solid_count == 0 or volume_mm3 <= 0.0:
+        bop_errors.append(
+            f"Expected at least one closed solid with positive volume "
+            f"(solids={solid_count}, volume={volume_mm3:.4f})."
+        )
+
     return {
         "body_name": str(body.Name),
         "valid": shape_valid and not bop_errors and not feature_errors,
-        "solid_count": len(shape.Solids),
+        "solid_count": solid_count,
         "shell_count": len(shape.Shells),
         "face_count": len(shape.Faces),
         "edge_count": len(shape.Edges),
         "vertex_count": len(shape.Vertexes),
-        "volume_mm3": float(shape.Volume),
+        "volume_mm3": volume_mm3,
         "bop_errors": bop_errors,
         "feature_errors": feature_errors,
     }

@@ -28,13 +28,14 @@ Generate an MCP client configuration snippet:
 uvx automaton-freecad configure claude     # also: cursor, vscode, windsurf, codex
 ```
 
-## Current Tool Surface (32 MCP Tools)
+## Current Tool Surface (37 MCP Tools)
 
 | Category | Tools |
 | :--- | :--- |
 | **Session & Documents** | `cad_status`, `cad_new_document`, `cad_open_document`, `cad_save_document`, `cad_list_documents`, `cad_close_document` |
 | **Datum Planes & Sketches** | `cad_create_datum_plane`, `cad_create_sketch` (rectangle, circle, ellipse, polygon, slot, spline, polyline; multi-loop), `cad_list_sketches` |
 | **PartDesign Solids & Dress-Ups** | `cad_extrude_box`, `cad_extrude_cylinder`, `cad_extrude_from_sketch`, `cad_revolve_profile`, `cad_loft_profiles`, `cad_sweep_profile`, `cad_create_hole`, `cad_fillet_edges`, `cad_chamfer_edges`, `cad_shell_body`, `cad_add_draft`, `cad_circular_pattern`, `cad_linear_pattern`, `cad_mirror_features`, `cad_boolean_bodies` |
+| **ISO/ANSI Standards Engines** | `cad_calculate_thread`, `cad_list_standard_threads`, `cad_create_thread` (physical 3D `SubtractiveHelix`), `cad_calculate_gear`, `cad_create_gear` (spur/helical involute + DIN 6885 keyway) |
 | **Inspection & Verification** | `cad_list_features`, `cad_query_faces`, `cad_query_edges`, `cad_get_mass_properties`, `cad_get_bounding_box`, `cad_check_geometry` |
 | **Interchange & Rendering** | `cad_export_model` (STEP, BREP, STL, 3MF), `cad_capture_viewport` (headless shaded PNG) |
 

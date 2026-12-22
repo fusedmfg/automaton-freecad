@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import atexit
 import contextlib
+import math
 import os
 import secrets
 import socket
@@ -12,6 +13,8 @@ import threading
 from collections import deque
 from pathlib import Path
 from typing import IO, Any, Self
+
+from pydantic import ValidationError
 
 from automaton_freecad.discovery import FreeCADInstallation, discover_freecad_cmd
 from automaton_freecad.protocol import BridgeError, RpcRequest, RpcResponse, WorkerHello
@@ -124,6 +127,7 @@ class FreeCADBridge:
                 proc = subprocess.Popen(
                     [str(installation.cmd_path), str(WORKER_SCRIPT)],
                     env=env,
+                    stdin=subprocess.DEVNULL,
                     stdout=subprocess.PIPE,
                     stderr=subprocess.PIPE,
                     text=True,
@@ -152,8 +156,10 @@ class FreeCADBridge:
 
                 hello = WorkerHello.model_validate_json(hello_line)
                 if not secrets.compare_digest(hello.token, token):
-                    conn.close()
-                    rfile.close()
+                    with contextlib.suppress(OSError):
+                        rfile.close()
+                    with contextlib.suppress(OSError):
+                        conn.close()
                     raise BridgeError("Worker handshake authentication token mismatch.")
 
                 conn.settimeout(self._request_timeout_s)
@@ -207,6 +213,10 @@ class FreeCADBridge:
             payload = (request.model_dump_json() + "\n").encode("utf-8")
 
             effective_timeout = timeout_s if timeout_s is not None else self._request_timeout_s
+            if not math.isfinite(effective_timeout) or effective_timeout <= 0.0:
+                raise BridgeError(
+                    f"RPC timeout must be finite and positive (got {effective_timeout})."
+                )
             self._sock.settimeout(effective_timeout)
             try:
                 self._sock.sendall(payload)
@@ -221,7 +231,13 @@ class FreeCADBridge:
                 self._cleanup_locked(send_shutdown=False)
                 raise BridgeError(msg)
 
-            response = RpcResponse.model_validate_json(resp_line)
+            try:
+                response = RpcResponse.model_validate_json(resp_line)
+            except ValidationError as exc:
+                self._cleanup_locked(send_shutdown=False)
+                raise BridgeError(
+                    f"Malformed RPC response from worker during '{method}': {exc}"
+                ) from exc
             if response.id != req_id:
                 self._cleanup_locked(send_shutdown=False)
                 raise BridgeError(
@@ -239,6 +255,9 @@ class FreeCADBridge:
         """Gracefully shut down the FreeCADCmd worker and release socket resources."""
         with self._lock:
             self._cleanup_locked(send_shutdown=True)
+            if self._atexit_registered:
+                atexit.unregister(self.close)
+                self._atexit_registered = False
 
     def _cleanup_locked(self, *, send_shutdown: bool) -> None:
         sock = self._sock
@@ -267,13 +286,20 @@ class FreeCADBridge:
             with contextlib.suppress(OSError):
                 sock.close()
 
-        if proc is not None and proc.poll() is None:
-            try:
-                proc.wait(timeout=5.0)
-            except subprocess.TimeoutExpired:
-                proc.kill()
-                with contextlib.suppress(subprocess.TimeoutExpired):
+        if proc is not None:
+            if proc.poll() is None:
+                try:
                     proc.wait(timeout=5.0)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                    with contextlib.suppress(subprocess.TimeoutExpired):
+                        proc.wait(timeout=5.0)
+            if proc.stdout is not None:
+                with contextlib.suppress(OSError):
+                    proc.stdout.close()
+            if proc.stderr is not None:
+                with contextlib.suppress(OSError):
+                    proc.stderr.close()
 
     def __enter__(self) -> Self:
         self.ensure_started()

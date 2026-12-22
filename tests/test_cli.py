@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -42,6 +43,19 @@ def test_configure_invalid_client(capsys: pytest.CaptureFixture[str]) -> None:
     err = capsys.readouterr().err
     assert rc == 1
     assert "Unsupported client" in err
+
+
+def test_configure_codex_local_escapes_windows_backslashes(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    win_exe = r"C:\Users\example\.venv\Scripts\automaton-freecad.exe"
+    monkeypatch.setattr("automaton_freecad.cli.shutil.which", lambda _name: win_exe)
+    rc = main(["configure", "codex", "--local"])
+    out = capsys.readouterr().out
+    assert rc == 0
+    parsed = tomllib.loads(out)
+    assert parsed["mcp_servers"]["automaton-freecad"]["command"] == win_exe
+    assert parsed["mcp_servers"]["automaton-freecad"]["args"] == []
 
 
 def test_doctor_reports_pass_with_mocked_bridge(

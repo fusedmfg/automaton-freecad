@@ -18,19 +18,34 @@ FORMAT_EXTENSIONS = {
 }
 
 
+def _normalize_format(raw: str) -> str:
+    fmt = raw.strip().lower().lstrip(".")
+    if fmt == "stp":
+        return "step"
+    if fmt == "brp":
+        return "brep"
+    return fmt
+
+
 def handle_export_model(params: dict[str, Any]) -> dict[str, Any]:
     raw_path = str(params["output_path"]).strip()
     if not raw_path:
         raise ValueError("output_path must not be empty.")
     out_path = Path(raw_path).expanduser().resolve()
+    ext = out_path.suffix.lower()
+    ext_fmt = FORMAT_EXTENSIONS.get(ext, "")
+
     fmt_param = params.get("format")
     if fmt_param:
-        fmt = str(fmt_param).lower().lstrip(".")
-        if fmt == "stp":
-            fmt = "step"
+        fmt = _normalize_format(str(fmt_param))
+        if ext_fmt and ext_fmt != fmt:
+            raise ValueError(
+                f"Export format '{fmt}' does not match output_path extension '{ext}' "
+                f"(expected format '{ext_fmt}')."
+            )
     else:
-        ext = out_path.suffix.lower()
-        fmt = FORMAT_EXTENSIONS.get(ext, "")
+        fmt = ext_fmt
+
     if fmt not in ("step", "brep", "stl", "3mf"):
         raise ValueError(
             f"Unsupported export format '{fmt_param or out_path.suffix}'. "
@@ -43,6 +58,11 @@ def handle_export_model(params: dict[str, Any]) -> dict[str, Any]:
         target = doc.getObject(str(object_name))
         if target is None:
             raise ValueError(f"Object '{object_name}' not found in document '{doc.Name}'.")
+        shape = getattr(target, "Shape", None)
+        if shape is None or shape.isNull() or float(getattr(shape, "Volume", 0.0)) <= 0.0:
+            raise ValueError(
+                f"Object '{object_name}' has no positive-volume solid shape to export."
+            )
         objects = [target]
     else:
         objects = [obj for obj in doc.Objects if getattr(obj, "TypeId", "") == "PartDesign::Body"]
@@ -50,12 +70,17 @@ def handle_export_model(params: dict[str, Any]) -> dict[str, Any]:
             objects = [
                 obj
                 for obj in doc.Objects
-                if hasattr(obj, "Shape") and not obj.Shape.isNull() and obj.Shape.Volume > 0.0
+                if getattr(obj, "Shape", None) is not None
+                and not obj.Shape.isNull()
+                and float(getattr(obj.Shape, "Volume", 0.0)) > 0.0
             ]
     if not objects:
         raise ValueError(f"Document '{doc.Name}' has no solid objects to export.")
 
     out_path.parent.mkdir(parents=True, exist_ok=True)
+    if out_path.exists():
+        out_path.unlink()
+
     if fmt == "step":
         Part.export(objects, str(out_path))
     elif fmt == "brep":

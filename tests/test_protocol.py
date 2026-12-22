@@ -95,9 +95,13 @@ def test_sketch_shape_valid_kinds(spec: dict[str, object]) -> None:
     [
         {"kind": "rectangle", "width_mm": -5.0, "height_mm": 10.0},
         {"kind": "rectangle", "width_mm": 5.0},
+        {"kind": "rectangle", "width_mm": float("inf"), "height_mm": 10.0},
         {"kind": "circle", "radius_mm": 0.0},
+        {"kind": "circle", "radius_mm": float("nan")},
+        {"kind": "circle", "radius_mm": 5.0, "width_mm": 10.0},
         {"kind": "ellipse", "major_radius_mm": 10.0},
         {"kind": "polygon", "sides": 2, "radius_mm": 8.0},
+        {"kind": "polygon", "sides": 6, "radius_mm": 8.0, "angle_deg": 45.0},
         {"kind": "slot", "length_mm": 8.0, "width_mm": 8.0},
         {"kind": "spline", "points_mm": [[0.0, 0.0], [5.0, 5.0]], "closed": True},
         {"kind": "polyline", "points_mm": [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]], "closed": False},

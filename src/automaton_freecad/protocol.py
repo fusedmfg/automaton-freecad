@@ -17,6 +17,9 @@ HoleCutType = Literal["None", "Counterbore", "Countersink", "Counterdrill"]
 ShellJoinType = Literal["Arc", "Intersection"]
 BooleanOp = Literal["Fuse", "Cut", "Common"]
 ViewportView = Literal["isometric", "front", "back", "top", "bottom", "left", "right"]
+ThreadStandardName = Literal["iso_metric", "ansi_unified"]
+ThreadFilter = Literal["all", "iso_metric", "ansi_unified"]
+GearStandardName = Literal["ISO", "Metric", "DIN", "ANSI", "AGMA", "DP"]
 SketchShapeKind = Literal[
     "rectangle",
     "circle",
@@ -46,7 +49,7 @@ class BridgeError(RuntimeError):
 class BoundingBoxMm(BaseModel):
     """Axis-aligned bounding box in millimeters."""
 
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
 
     x_min: float
     y_min: float
@@ -59,7 +62,7 @@ class BoundingBoxMm(BaseModel):
 class KernelVerification(BaseModel):
     """Closed-loop OpenCASCADE post-condition report returned by mutating CAD tools."""
 
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
 
     valid: bool
     feature_name: str | None = None
@@ -152,7 +155,7 @@ class DatumPlaneResult(BaseModel):
 class SketchShape(BaseModel):
     """Typed 2D sketch primitive specification for ``cad_create_sketch``."""
 
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
 
     kind: SketchShapeKind
     center_mm: list[float] = Field(default_factory=lambda: [0.0, 0.0])
@@ -173,6 +176,23 @@ class SketchShape(BaseModel):
     def _validate_kind_fields(self) -> Self:
         if len(self.center_mm) != 2:
             raise ValueError("center_mm must contain exactly 2 coordinates [x, y].")
+
+        allowed_by_kind: dict[str, set[str]] = {
+            "rectangle": {"center_mm", "width_mm", "height_mm", "centered"},
+            "circle": {"center_mm", "radius_mm"},
+            "ellipse": {"center_mm", "major_radius_mm", "minor_radius_mm", "angle_deg"},
+            "polygon": {"center_mm", "sides", "radius_mm", "rotation_deg"},
+            "slot": {"center_mm", "length_mm", "width_mm", "angle_deg"},
+            "spline": {"points_mm", "closed"},
+            "polyline": {"points_mm", "closed"},
+        }
+        allowed = allowed_by_kind[self.kind] | {"kind"}
+        unexpected = sorted(f for f in self.model_fields_set if f not in allowed)
+        if unexpected:
+            raise ValueError(
+                f"Sketch shape kind '{self.kind}' does not accept field(s): "
+                f"{', '.join(unexpected)}."
+            )
 
         if self.kind == "rectangle":
             if self.width_mm is None or self.width_mm <= 0.0:
@@ -277,6 +297,87 @@ class ViewportCaptureResult(BaseModel):
     triangle_count: int
     output_path: str
     size_bytes: int
+
+
+class ThreadSpecResult(BaseModel):
+    """Calculated ISO 68-1 / ASME B1.1 thread specification."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    designation: str
+    standard: ThreadStandardName
+    series: str
+    major_diameter_mm: float
+    pitch_mm: float
+    threads_per_inch: float | None = None
+    fundamental_triangle_height_mm: float
+    pitch_diameter_mm: float
+    external_minor_diameter_mm: float
+    internal_minor_diameter_mm: float
+    thread_depth_external_mm: float
+    thread_depth_internal_mm: float
+    recommended_tap_drill_mm: float
+    clearance_hole_close_mm: float
+    clearance_hole_normal_mm: float
+    clearance_hole_loose_mm: float
+    flank_angle_deg: float
+
+
+class CreateThreadResult(BaseModel):
+    """Result payload returned by ``cad_create_thread``."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    document_name: str
+    body_name: str
+    feature_name: str
+    spec: ThreadSpecResult
+    verification: KernelVerification
+
+
+class GearSpecResult(BaseModel):
+    """Calculated ISO 53 / ANSI AGMA 2001 gear specification."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    standard: Literal["iso_metric_module", "ansi_agma_dp"]
+    teeth: int
+    normal_module_mm: float
+    transverse_module_mm: float
+    diametral_pitch: float
+    pressure_angle_normal_deg: float
+    pressure_angle_transverse_deg: float
+    helix_angle_deg: float
+    left_hand_helix: bool
+    profile_shift: float
+    backlash_mm: float
+    pitch_diameter_mm: float
+    base_diameter_mm: float
+    tip_diameter_mm: float
+    root_diameter_mm: float
+    addendum_mm: float
+    dedendum_mm: float
+    whole_depth_mm: float
+    circular_pitch_mm: float
+    tooth_thickness_at_pitch_mm: float
+    face_width_mm: float
+    helical_lead_mm: float | None = None
+    bore_diameter_mm: float | None = None
+    keyway_width_mm: float | None = None
+    keyway_depth_mm: float | None = None
+    mating_center_distance_mm: float | None = None
+
+
+class CreateGearResult(BaseModel):
+    """Result payload returned by ``cad_create_gear``."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    document_name: str
+    body_name: str
+    feature_name: str
+    spec: GearSpecResult
+    verification: KernelVerification
 
 
 class ExportModelResult(BaseModel):
