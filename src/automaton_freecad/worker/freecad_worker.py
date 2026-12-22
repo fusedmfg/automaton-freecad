@@ -21,6 +21,16 @@ if _WORKER_DIR not in sys.path:
     sys.path.insert(0, _WORKER_DIR)
 
 import FreeCAD  # noqa: E402
+from assembly import (  # noqa: E402
+    handle_add_component,
+    handle_add_joint,
+    handle_check_interference,
+    handle_extract_bom,
+    handle_ground_component,
+    handle_list_components,
+    handle_new_assembly,
+    handle_set_component_transform,
+)
 from documents import (  # noqa: E402
     handle_close_document,
     handle_create_datum_plane,
@@ -38,6 +48,12 @@ from inspection import (  # noqa: E402
     handle_query_faces,
 )
 from interchange import handle_export_model  # noqa: E402
+from sheetmetal import (  # noqa: E402
+    handle_export_flat_pattern_dxf,
+    handle_sheet_metal_base_wall,
+    handle_sheet_metal_flange,
+    handle_sheet_metal_hem,
+)
 from sketches import handle_create_sketch, handle_list_sketches  # noqa: E402
 from solids import (  # noqa: E402
     handle_add_draft,
@@ -124,6 +140,18 @@ HANDLERS = {
     "boolean_bodies": handle_boolean_bodies,
     "create_thread": handle_create_thread,
     "create_gear": handle_create_gear,
+    "new_assembly": handle_new_assembly,
+    "add_component": handle_add_component,
+    "set_component_transform": handle_set_component_transform,
+    "ground_component": handle_ground_component,
+    "add_joint": handle_add_joint,
+    "list_components": handle_list_components,
+    "check_interference": handle_check_interference,
+    "extract_bom": handle_extract_bom,
+    "sheet_metal_base_wall": handle_sheet_metal_base_wall,
+    "sheet_metal_flange": handle_sheet_metal_flange,
+    "sheet_metal_hem": handle_sheet_metal_hem,
+    "export_flat_pattern_dxf": handle_export_flat_pattern_dxf,
     "export_model": handle_export_model,
     "capture_viewport": handle_capture_viewport,
     "list_features": handle_list_features,

@@ -37,6 +37,18 @@ EXPECTED_TOOLS = {
     "cad_create_thread",
     "cad_calculate_gear",
     "cad_create_gear",
+    "cad_new_assembly",
+    "cad_add_component",
+    "cad_set_component_transform",
+    "cad_ground_component",
+    "cad_add_joint",
+    "cad_list_components",
+    "cad_check_interference",
+    "cad_extract_bom",
+    "cad_sheet_metal_base_wall",
+    "cad_sheet_metal_flange",
+    "cad_sheet_metal_hem",
+    "cad_export_flat_pattern_dxf",
     "cad_export_model",
     "cad_capture_viewport",
     "cad_list_features",
@@ -87,7 +99,7 @@ def test_create_server_registers_all_expected_tools() -> None:
     tools = asyncio.run(server.list_tools())
     registered = {t.name for t in tools}
     assert registered == EXPECTED_TOOLS
-    assert len(registered) == 37
+    assert len(registered) == 49
 
 
 def test_server_forwards_extrude_box_and_runs_pure_python_calculators() -> None:

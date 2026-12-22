@@ -20,6 +20,19 @@ ViewportView = Literal["isometric", "front", "back", "top", "bottom", "left", "r
 ThreadStandardName = Literal["iso_metric", "ansi_unified"]
 ThreadFilter = Literal["all", "iso_metric", "ansi_unified"]
 GearStandardName = Literal["ISO", "Metric", "DIN", "ANSI", "AGMA", "DP"]
+JointType = Literal[
+    "Fixed",
+    "Revolute",
+    "Cylindrical",
+    "Slider",
+    "Ball",
+    "Distance",
+    "Parallel",
+    "Perpendicular",
+    "Angle",
+]
+EdgeSide = Literal["+X", "-X", "+Y", "-Y"]
+BendDirection = Literal["+Z", "-Z"]
 SketchShapeKind = Literal[
     "rectangle",
     "circle",
@@ -378,6 +391,159 @@ class CreateGearResult(BaseModel):
     feature_name: str
     spec: GearSpecResult
     verification: KernelVerification
+
+
+class AssemblyResult(BaseModel):
+    """Result payload returned by ``cad_new_assembly``."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    document_name: str
+    assembly_name: str
+    joint_group_name: str
+
+
+class AddComponentResult(BaseModel):
+    """Result payload returned by ``cad_add_component``."""
+
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+
+    document_name: str
+    assembly_name: str
+    component_name: str
+    source_label: str
+    position_mm: list[float]
+    bounding_box_mm: BoundingBoxMm
+
+
+class ComponentSummary(BaseModel):
+    """Summary of an assembly component."""
+
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+
+    name: str
+    label: str
+    type_id: str
+    grounded: bool
+    position_mm: list[float]
+    volume_mm3: float
+    bounding_box_mm: BoundingBoxMm
+
+
+class GroundResult(BaseModel):
+    """Result payload returned by ``cad_ground_component``."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    document_name: str
+    assembly_name: str
+    joint_name: str
+    component_name: str
+    grounded: bool
+
+
+class JointResult(BaseModel):
+    """Result payload returned by ``cad_add_joint``."""
+
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+
+    document_name: str
+    assembly_name: str
+    joint_name: str
+    joint_type: JointType
+    component1: str
+    component2: str
+    solve_status: int
+    component1_position_mm: list[float]
+    component2_position_mm: list[float]
+
+
+class InterferencePair(BaseModel):
+    """Detected volumetric interference between two assembly components."""
+
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+
+    component1: str
+    component2: str
+    overlap_volume_mm3: float
+    overlap_bbox_mm: BoundingBoxMm
+
+
+class InterferenceCheckResult(BaseModel):
+    """Result payload returned by ``cad_check_interference``."""
+
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+
+    document_name: str
+    assembly_name: str
+    component_count: int
+    pair_count: int
+    has_interference: bool
+    interferences: list[InterferencePair]
+
+
+class BomItem(BaseModel):
+    """Grouped bill-of-materials line item."""
+
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+
+    part_name: str
+    quantity: int
+    unit_volume_mm3: float
+    unit_mass_grams: float | None = None
+    size_mm: list[float]
+
+
+class BomResult(BaseModel):
+    """Result payload returned by ``cad_extract_bom``."""
+
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+
+    document_name: str
+    assembly_name: str
+    total_components: int
+    unique_parts: int
+    items: list[BomItem]
+
+
+class SheetMetalResult(BaseModel):
+    """Result payload returned by sheet-metal base wall, flange, and hem tools."""
+
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+
+    document_name: str
+    body_name: str
+    operation: str
+    bend_allowance_mm: float
+    bend_count: int
+    verification: KernelVerification
+
+
+class BendLine(BaseModel):
+    """2D bend centerline in the unfolded flat-pattern DXF."""
+
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+
+    edge_side: EdgeSide
+    x1: float
+    y1: float
+    x2: float
+    y2: float
+
+
+class FlatPatternDxfResult(BaseModel):
+    """Result payload returned by ``cad_export_flat_pattern_dxf``."""
+
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+
+    document_name: str
+    body_name: str
+    output_path: str
+    size_bytes: int
+    flat_length_mm: float
+    flat_width_mm: float
+    bend_count: int
+    bend_lines: list[BendLine]
 
 
 class ExportModelResult(BaseModel):
