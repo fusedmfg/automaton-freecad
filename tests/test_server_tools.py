@@ -1,4 +1,4 @@
-"""Unit tests verifying MCPServer registration of all Phase 1 Batch 1 tools."""
+"""Unit tests verifying MCPServer registration of all 32 Phase 1 tools."""
 
 from __future__ import annotations
 
@@ -17,7 +17,22 @@ EXPECTED_TOOLS = {
     "cad_create_sketch",
     "cad_list_sketches",
     "cad_extrude_box",
+    "cad_extrude_cylinder",
+    "cad_extrude_from_sketch",
+    "cad_revolve_profile",
+    "cad_loft_profiles",
+    "cad_sweep_profile",
+    "cad_create_hole",
+    "cad_fillet_edges",
+    "cad_chamfer_edges",
+    "cad_shell_body",
+    "cad_add_draft",
+    "cad_circular_pattern",
+    "cad_linear_pattern",
+    "cad_mirror_features",
+    "cad_boolean_bodies",
     "cad_export_model",
+    "cad_capture_viewport",
     "cad_list_features",
     "cad_query_faces",
     "cad_query_edges",

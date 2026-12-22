@@ -9,6 +9,11 @@ with PEP 440 pre-release tags (`0.1.0a1`).
 ## [Unreleased]
 
 ### Added
+- **Phase 1 Batch 2 (15 new tools, 32 total):**
+  - PartDesign solids & dress-ups: `cad_extrude_cylinder`, `cad_extrude_from_sketch` (Pad/Pocket), `cad_revolve_profile` (Revolution/Groove), `cad_loft_profiles`, `cad_sweep_profile`, `cad_create_hole` (plain/counterbore/countersink/counterdrill), `cad_fillet_edges`, `cad_chamfer_edges`, `cad_shell_body`, `cad_add_draft`, `cad_circular_pattern`, `cad_linear_pattern`, `cad_mirror_features`, `cad_boolean_bodies` (Fuse/Cut/Common).
+  - Explicit `BaseFeature` + `body.Tip` wiring and Tip verification on transform features (`PolarPattern`, `LinearPattern`, `Mirrored`) to avoid FreeCAD 26.3 silent no-ops.
+  - Added `.3mf` export support to `cad_export_model` via `Mesh.export`.
+  - Added pure-stdlib headless shaded orthographic z-buffer renderer `cad_capture_viewport` (PNG output with zero GUI/Coin3D dependency).
 - **Phase 1 Batch 1 (11 new tools, 17 total):**
   - Modularized pure-stdlib FreeCAD worker (`common`, `documents`, `sketches`, `inspection`, `solids`, `interchange`).
   - Document & datum plane tools: `cad_open_document`, `cad_save_document` (`.FCStd` round-trip with non-empty check), `cad_create_datum_plane` (offset + angled `PartDesign::Plane`).

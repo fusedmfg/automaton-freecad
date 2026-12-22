@@ -39,7 +39,24 @@ from inspection import (  # noqa: E402
 )
 from interchange import handle_export_model  # noqa: E402
 from sketches import handle_create_sketch, handle_list_sketches  # noqa: E402
-from solids import handle_extrude_box  # noqa: E402
+from solids import (  # noqa: E402
+    handle_add_draft,
+    handle_boolean_bodies,
+    handle_chamfer_edges,
+    handle_circular_pattern,
+    handle_create_hole,
+    handle_extrude_box,
+    handle_extrude_cylinder,
+    handle_extrude_from_sketch,
+    handle_fillet_edges,
+    handle_linear_pattern,
+    handle_loft_profiles,
+    handle_mirror_features,
+    handle_revolve_profile,
+    handle_shell_body,
+    handle_sweep_profile,
+)
+from viewport import handle_capture_viewport  # noqa: E402
 
 PROBE_WORKBENCHES = (
     "Part",
@@ -90,7 +107,22 @@ HANDLERS = {
     "create_sketch": handle_create_sketch,
     "list_sketches": handle_list_sketches,
     "extrude_box": handle_extrude_box,
+    "extrude_cylinder": handle_extrude_cylinder,
+    "extrude_from_sketch": handle_extrude_from_sketch,
+    "revolve_profile": handle_revolve_profile,
+    "loft_profiles": handle_loft_profiles,
+    "sweep_profile": handle_sweep_profile,
+    "create_hole": handle_create_hole,
+    "fillet_edges": handle_fillet_edges,
+    "chamfer_edges": handle_chamfer_edges,
+    "shell_body": handle_shell_body,
+    "add_draft": handle_add_draft,
+    "circular_pattern": handle_circular_pattern,
+    "linear_pattern": handle_linear_pattern,
+    "mirror_features": handle_mirror_features,
+    "boolean_bodies": handle_boolean_bodies,
     "export_model": handle_export_model,
+    "capture_viewport": handle_capture_viewport,
     "list_features": handle_list_features,
     "query_faces": handle_query_faces,
     "query_edges": handle_query_edges,

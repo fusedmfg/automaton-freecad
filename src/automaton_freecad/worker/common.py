@@ -15,6 +15,12 @@ PLANE_ROLES = {
     "RightYZ": "YZ_Plane",
 }
 
+AXIS_ROLES = {
+    "X": "X_Axis",
+    "Y": "Y_Axis",
+    "Z": "Z_Axis",
+}
+
 ROTATION_AXES = {
     "X": (1.0, 0.0, 0.0),
     "Y": (0.0, 1.0, 0.0),
@@ -106,6 +112,18 @@ def resolve_plane_in_body(body: Any, plane: str) -> Any:
     )
 
 
+def resolve_axis_in_body(body: Any, axis: str) -> Any:
+    """Resolve an origin axis ('X', 'Y', or 'Z') inside a PartDesign::Body."""
+    role = AXIS_ROLES.get(axis.strip().upper())
+    if role is None:
+        supported = ", ".join(sorted(AXIS_ROLES))
+        raise ValueError(f"Unsupported axis '{axis}'. Expected one of: {supported}.")
+    for feat in body.Origin.OriginFeatures:
+        if getattr(feat, "Role", None) == role:
+            return feat
+    raise RuntimeError(f"Origin axis '{role}' not found on body '{body.Name}'.")
+
+
 def attach_to_plane(
     obj: Any,
     plane_obj: Any,
@@ -171,11 +189,26 @@ def vec_to_list(vec: Any) -> list[float]:
     return [float(vec.x), float(vec.y), float(vec.z)]
 
 
-def verify_feature(doc: Any, body: Any, feature: Any) -> dict[str, Any]:
-    """Validate feature/body state, B-rep validity, positive volume, and bounding box."""
+def verify_feature(
+    doc: Any,
+    body: Any,
+    feature: Any,
+    *,
+    require_tip: bool = True,
+) -> dict[str, Any]:
+    """Validate feature/body state, Tip advancement, B-rep validity, and bounding box."""
     errors: list[str] = []
     for obj in (feature, body):
         errors.extend(collect_state_errors(obj))
+
+    if require_tip:
+        tip = getattr(body, "Tip", None)
+        if tip is None or getattr(tip, "Name", None) != getattr(feature, "Name", None):
+            actual = getattr(tip, "Name", None)
+            errors.append(
+                f"{body.Name}: Tip is '{actual}', expected '{feature.Name}' "
+                "(feature did not advance body tip)."
+            )
 
     shape = getattr(body, "Shape", None)
     shape_valid = False

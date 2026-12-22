@@ -28,16 +28,15 @@ Generate an MCP client configuration snippet:
 uvx automaton-freecad configure claude     # also: cursor, vscode, windsurf, codex
 ```
 
-## Phase 0 Vertical-Slice Tools
+## Current Tool Surface (32 MCP Tools)
 
-| Tool | Purpose |
+| Category | Tools |
 | :--- | :--- |
-| `cad_status` | FreeCAD version, worker PID/health, workbench availability, open documents |
-| `cad_new_document` | Create and activate a headless FreeCAD document |
-| `cad_list_documents` | List open documents |
-| `cad_close_document` | Close the named or active document |
-| `cad_extrude_box` | Parametric `PartDesign::Body` + `Sketch` + `Pad` with `KernelVerification` & rollback |
-| `cad_export_model` | Export solids to STEP, BREP, or STL and verify non-empty output |
+| **Session & Documents** | `cad_status`, `cad_new_document`, `cad_open_document`, `cad_save_document`, `cad_list_documents`, `cad_close_document` |
+| **Datum Planes & Sketches** | `cad_create_datum_plane`, `cad_create_sketch` (rectangle, circle, ellipse, polygon, slot, spline, polyline; multi-loop), `cad_list_sketches` |
+| **PartDesign Solids & Dress-Ups** | `cad_extrude_box`, `cad_extrude_cylinder`, `cad_extrude_from_sketch`, `cad_revolve_profile`, `cad_loft_profiles`, `cad_sweep_profile`, `cad_create_hole`, `cad_fillet_edges`, `cad_chamfer_edges`, `cad_shell_body`, `cad_add_draft`, `cad_circular_pattern`, `cad_linear_pattern`, `cad_mirror_features`, `cad_boolean_bodies` |
+| **Inspection & Verification** | `cad_list_features`, `cad_query_faces`, `cad_query_edges`, `cad_get_mass_properties`, `cad_get_bounding_box`, `cad_check_geometry` |
+| **Interchange & Rendering** | `cad_export_model` (STEP, BREP, STL, 3MF), `cad_capture_viewport` (headless shaded PNG) |
 
 See [docs/IMPLEMENTATION-PLAN.md](docs/IMPLEMENTATION-PLAN.md) for the verified Crux Lemmas and Phase 0–3 roadmap.
 

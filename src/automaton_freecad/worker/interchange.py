@@ -1,4 +1,4 @@
-"""CAD interchange (STEP, BREP, STL) export RPC handlers."""
+"""CAD interchange (STEP, BREP, STL, 3MF) export RPC handlers."""
 
 from __future__ import annotations
 
@@ -14,6 +14,7 @@ FORMAT_EXTENSIONS = {
     ".brep": "brep",
     ".brp": "brep",
     ".stl": "stl",
+    ".3mf": "3mf",
 }
 
 
@@ -30,10 +31,10 @@ def handle_export_model(params: dict[str, Any]) -> dict[str, Any]:
     else:
         ext = out_path.suffix.lower()
         fmt = FORMAT_EXTENSIONS.get(ext, "")
-    if fmt not in ("step", "brep", "stl"):
+    if fmt not in ("step", "brep", "stl", "3mf"):
         raise ValueError(
             f"Unsupported export format '{fmt_param or out_path.suffix}'. "
-            "Expected step, brep, or stl."
+            "Expected step, brep, stl, or 3mf."
         )
 
     doc = resolve_document(str(params["document_name"]) if params.get("document_name") else None)
@@ -60,7 +61,7 @@ def handle_export_model(params: dict[str, Any]) -> dict[str, Any]:
     elif fmt == "brep":
         compound = Part.makeCompound([obj.Shape for obj in objects])
         compound.exportBrep(str(out_path))
-    elif fmt == "stl":
+    elif fmt in ("stl", "3mf"):
         import Mesh
 
         Mesh.export(objects, str(out_path))
