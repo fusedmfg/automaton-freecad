@@ -1,0 +1,70 @@
+[build-system]
+requires = ["hatchling>=1.25"]
+build-backend = "hatchling.build"
+
+[project]
+name = "automaton-freecad"
+version = "0.1.0a1"
+description = "Parametric MCP server for FreeCAD with closed-loop OpenCASCADE verification and ISO/ANSI engineering standards."
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.11"
+authors = [{ name = "FusedMfg" }]
+keywords = ["freecad", "mcp", "cad", "opencascade", "parametric", "engineering"]
+classifiers = [
+  "Development Status :: 3 - Alpha",
+  "Intended Audience :: Developers",
+  "Intended Audience :: Manufacturing",
+  "License :: OSI Approved :: MIT License",
+  "Operating System :: OS Independent",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Programming Language :: Python :: 3.14",
+  "Topic :: Scientific/Engineering",
+]
+dependencies = [
+  "mcp>=2.0.0",
+  "pydantic>=2.10.0",
+]
+
+[project.urls]
+Homepage = "https://github.com/fusedmfg/automaton-freecad"
+Repository = "https://github.com/fusedmfg/automaton-freecad"
+Issues = "https://github.com/fusedmfg/automaton-freecad/issues"
+
+[project.scripts]
+automaton-freecad = "automaton_freecad.cli:main"
+
+[dependency-groups]
+dev = [
+  "pytest>=8.0",
+  "pytest-asyncio>=0.25",
+  "ruff>=0.9",
+  "mypy>=1.14",
+]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/automaton_freecad"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM", "RUF"]
+
+[tool.mypy]
+python_version = "3.11"
+strict = true
+warn_unused_ignores = true
+exclude = ["src/automaton_freecad/worker/"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_default_fixture_loop_scope = "function"
+markers = [
+  "live_freecad: requires a live FreeCADCmd installation (set AUTOMATON_FREECAD_LIVE_TESTS=1 to fail instead of skip when absent)",
+]

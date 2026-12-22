@@ -1,0 +1,118 @@
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  hygiene-guard:
+    name: Hygiene & Binary Guard
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Check for forbidden binaries and private files
+        shell: bash
+        run: |
+          set -euo pipefail
+          BAD_FILES=$(git ls-files | grep -Ei '(^docs/private/|^SESSION-.*-BRIEFING\.md$|\.(dll|tlb|ocx|exe|msi|so|pyd|whl|AppImage)$)' || true)
+          if [ -n "$BAD_FILES" ]; then
+            echo "::error::Forbidden tracked files detected:"
+            echo "$BAD_FILES"
+            exit 1
+          fi
+          echo "Hygiene guard passed: 0 forbidden tracked files."
+
+  lint-typecheck-unit:
+    name: Lint, Typecheck & Unit Tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - name: Install dependencies
+        run: uv sync --locked --group dev
+
+      - name: Ruff lint
+        run: uv run ruff check .
+
+      - name: Ruff format check
+        run: uv run ruff format --check .
+
+      - name: Mypy strict typecheck
+        run: uv run mypy src
+
+      - name: Unit tests
+        run: uv run pytest -q --tb=short -m "not live_freecad"
+
+  live-freecad:
+    name: Live Headless FreeCAD Tests (Ubuntu)
+    runs-on: ubuntu-latest
+    env:
+      FREECAD_VERSION: "26.3"
+      FREECAD_APPIMAGE: "FreeCAD_26.3-Linux-x86_64.AppImage"
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - name: Install dependencies
+        run: uv sync --locked --group dev
+
+      - name: Install headless OpenGL/X11 runtime libraries
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends libgl1 libglu1-mesa libxkbcommon0 libdbus-1-3 libegl1 curl
+
+      - name: Cache extracted FreeCAD AppImage
+        id: freecad-cache
+        uses: actions/cache@v4
+        with:
+          path: /tmp/freecad-appimage
+          key: freecad-linux-x86_64-${{ env.FREECAD_VERSION }}
+
+      - name: Download and extract FreeCAD AppImage
+        if: steps.freecad-cache.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p /tmp/freecad-appimage
+          cd /tmp/freecad-appimage
+          curl -fsSL -o "${{ env.FREECAD_APPIMAGE }}" \
+            "https://github.com/FreeCAD/FreeCAD/releases/download/${{ env.FREECAD_VERSION }}/${{ env.FREECAD_APPIMAGE }}"
+          chmod +x "${{ env.FREECAD_APPIMAGE }}"
+          ./"${{ env.FREECAD_APPIMAGE }}" --appimage-extract >/dev/null
+          rm -f "${{ env.FREECAD_APPIMAGE }}"
+
+      - name: Locate FreeCADCmd and run doctor + live tests
+        env:
+          AUTOMATON_FREECAD_LIVE_TESTS: "1"
+        run: |
+          set -euo pipefail
+          FC_CMD=$(find /tmp/freecad-appimage/squashfs-root -type f \( -name "freecadcmd" -o -name "FreeCADCmd" \) -executable | head -n 1)
+          if [ -z "${FC_CMD}" ]; then
+            echo "::error::Could not locate freecadcmd inside extracted AppImage."
+            find /tmp/freecad-appimage/squashfs-root -maxdepth 4 -iname "*freecad*"
+            exit 1
+          fi
+          echo "Using FreeCADCmd: ${FC_CMD}"
+          export AUTOMATON_FREECAD_BIN="${FC_CMD}"
+          uv run automaton-freecad doctor
+          uv run pytest -q --tb=short -m live_freecad
