@@ -1,0 +1,45 @@
+# Python / packaging
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+*.pyd
+*.egg-info/
+.eggs/
+build/
+dist/
+wheels/
+.venv/
+venv/
+env/
+
+# Tool caches
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# CAD / runtime outputs
+output/
+*.FCStd1
+*.FCBak
+
+# Compiled / bundled binaries (enforced by CI hygiene guard)
+*.dll
+*.exe
+*.msi
+*.AppImage
+
+# Local / private files
+docs/private/
+SESSION-*-BRIEFING.md
+.env
+.env.*
+*.log
+
+# Editors / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

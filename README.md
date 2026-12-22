@@ -1,0 +1,59 @@
+# Automaton-FreeCAD
+
+> **Parametric engineering tools for your AI agent.**  
+> Typed CAD operations for **FreeCAD 1.x / 26.x**, built-in ISO/ANSI standards, and closed-loop OpenCASCADE verification — zero hallucinated Python scripts.
+
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+
+## Why Automaton-FreeCAD?
+
+Most FreeCAD MCP integrations expose a thin `execute_code` bridge that asks the LLM to write raw FreeCAD Python from scratch. **Automaton-FreeCAD** provides:
+
+- **Typed, Deterministic Parametric Tools:** Strict Pydantic v2 contracts over `Sketcher`, `PartDesign`, `Assembly`, `TechDraw`, and optional `SheetMetal`.
+- **Closed-Loop OpenCASCADE Verification:** Every mutating tool runs inside a document transaction, checks `obj.State`, B-rep validity (`shape.isValid()`), positive volume, bounding box, and non-empty export files, and rolls back automatically on failure.
+- **Zero-Config Headless Execution:** Communicates with a persistent `FreeCADCmd` worker over an authenticated loopback TCP socket (`127.0.0.1:0` + per-session 256-bit token) so host Python versions stay decoupled from FreeCAD's bundled Python runtime.
+- **Live CI Verification:** Every pull request runs real headless FreeCAD 26.3 geometry tests on Linux.
+
+## Quickstart
+
+Install [FreeCAD 1.x / 26.x](https://www.freecad.org/downloads.php), then verify your environment:
+
+```bash
+uvx automaton-freecad doctor
+```
+
+Generate an MCP client configuration snippet:
+
+```bash
+uvx automaton-freecad configure claude     # also: cursor, vscode, windsurf, codex
+```
+
+## Phase 0 Vertical-Slice Tools
+
+| Tool | Purpose |
+| :--- | :--- |
+| `cad_status` | FreeCAD version, worker PID/health, workbench availability, open documents |
+| `cad_new_document` | Create and activate a headless FreeCAD document |
+| `cad_list_documents` | List open documents |
+| `cad_close_document` | Close the named or active document |
+| `cad_extrude_box` | Parametric `PartDesign::Body` + `Sketch` + `Pad` with `KernelVerification` & rollback |
+| `cad_export_model` | Export solids to STEP, BREP, or STL and verify non-empty output |
+
+See [docs/IMPLEMENTATION-PLAN.md](docs/IMPLEMENTATION-PLAN.md) for the verified Crux Lemmas and Phase 0–3 roadmap.
+
+## Development
+
+```bash
+uv sync --group dev
+uv run ruff check .
+uv run ruff format --check .
+uv run mypy src
+uv run pytest -q --tb=short -m "not live_freecad"
+
+# Run live headless FreeCAD tests
+AUTOMATON_FREECAD_LIVE_TESTS=1 uv run pytest -q --tb=short -m live_freecad
+```
+
+## License
+
+MIT — see [LICENSE](LICENSE).
