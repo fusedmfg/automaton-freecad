@@ -28,7 +28,7 @@ Generate an MCP client configuration snippet:
 uvx automaton-freecad configure claude     # also: cursor, vscode, windsurf, codex
 ```
 
-## Current Tool Surface (49 MCP Tools)
+## Current Tool Surface (54 MCP Tools)
 
 | Category | Tools |
 | :--- | :--- |
@@ -38,8 +38,13 @@ uvx automaton-freecad configure claude     # also: cursor, vscode, windsurf, cod
 | **ISO/ANSI Standards Engines** | `cad_calculate_thread`, `cad_list_standard_threads`, `cad_create_thread` (physical 3D `SubtractiveHelix`), `cad_calculate_gear`, `cad_create_gear` (spur/helical involute + DIN 6885 keyway) |
 | **Native Assemblies** | `cad_new_assembly`, `cad_add_component`, `cad_set_component_transform`, `cad_ground_component`, `cad_add_joint`, `cad_list_components`, `cad_check_interference`, `cad_extract_bom` |
 | **Sheet Metal & Flat Pattern** | `cad_sheet_metal_base_wall`, `cad_sheet_metal_flange`, `cad_sheet_metal_hem`, `cad_export_flat_pattern_dxf` |
+| **TechDraw 2D Drawings** | `cad_new_drawing`, `cad_add_drawing_views`, `cad_add_drawing_dimension`, `cad_add_bom_table`, `cad_export_drawing` (vector PDF 1.4, SVG, DXF) |
 | **Inspection & Verification** | `cad_list_features`, `cad_query_faces`, `cad_query_edges`, `cad_get_mass_properties`, `cad_get_bounding_box`, `cad_check_geometry` |
 | **Interchange & Rendering** | `cad_export_model` (STEP, BREP, STL, 3MF), `cad_capture_viewport` (headless shaded PNG) |
+
+### Optional Live GUI Mode
+
+To watch models build interactively inside FreeCAD's 3D viewport instead of headless mode, see [addon/AutomatonFreeCAD/README.md](addon/AutomatonFreeCAD/README.md).
 
 See [docs/IMPLEMENTATION-PLAN.md](docs/IMPLEMENTATION-PLAN.md) for the verified Crux Lemmas and Phase 0–3 roadmap.
 
