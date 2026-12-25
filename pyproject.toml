@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "automaton-freecad"
-version = "0.1.0a1"
+version = "0.1.0a2"
 description = "Parametric MCP server for FreeCAD with closed-loop OpenCASCADE verification and ISO/ANSI engineering standards."
 readme = "README.md"
 license = { text = "MIT" }

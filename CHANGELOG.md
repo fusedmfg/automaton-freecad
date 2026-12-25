@@ -4,9 +4,17 @@ All notable changes to **Automaton-FreeCAD** will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
-with PEP 440 pre-release tags (`0.1.0a1`).
+with PEP 440 pre-release tags (`0.1.0a2`).
 
 ## [Unreleased]
+
+## [0.1.0a2] - 2026-12-25
+
+### Fixed
+- Added `<!-- mcp-name: io.github.fusedmfg/automaton-freecad -->` ownership marker to `README.md` for Official MCP Registry PyPI validation.
+- Enforced `mcp-name:` presence in `tests/test_release_metadata.py`.
+
+## [0.1.0a1] - 2026-12-25
 
 ### Added
 - **Phase 3 — 18-Model Live CI Benchmark, Automated Release Pipeline & Showcase:**

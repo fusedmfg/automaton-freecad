@@ -96,3 +96,5 @@ uv run python scripts/run_benchmark.py --out-dir output/benchmark --showcase-dir
 ## License
 
 MIT — see [LICENSE](LICENSE).
+
+<!-- mcp-name: io.github.fusedmfg/automaton-freecad -->
