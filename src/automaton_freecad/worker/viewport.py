@@ -12,6 +12,8 @@ import zlib
 from pathlib import Path
 from typing import Any
 
+import Part
+from assembly import _assembly_components, _component_world_shape
 from common import require_positive, require_strict_int, resolve_body, resolve_document
 
 # Unit direction vectors pointing FROM origin TO camera.
@@ -82,6 +84,38 @@ def _encode_png(width: int, height: int, rgb: bytearray) -> bytes:
     )
 
 
+def _assembly_compound_shape(asm: Any) -> Any:
+    shapes = []
+    for comp in _assembly_components(asm):
+        sh = _component_world_shape(comp)
+        if sh is not None and not sh.isNull() and float(getattr(sh, "Volume", 0.0)) > 0.0:
+            shapes.append(sh)
+    if not shapes:
+        raise ValueError(f"Assembly '{asm.Name}' has no positive-volume solid shapes to render.")
+    return shapes[0] if len(shapes) == 1 else Part.makeCompound(shapes)
+
+
+def _resolve_render_target(doc: Any, body_name: str | None) -> tuple[str, Any]:
+    if body_name:
+        obj = doc.getObject(body_name)
+        if obj is not None and getattr(obj, "TypeId", "") == "Assembly::AssemblyObject":
+            return (str(obj.Name), _assembly_compound_shape(obj))
+    else:
+        bodies = [o for o in doc.Objects if getattr(o, "TypeId", "") == "PartDesign::Body"]
+        if len(bodies) != 1:
+            asms = [
+                o for o in doc.Objects if getattr(o, "TypeId", "") == "Assembly::AssemblyObject"
+            ]
+            if len(asms) == 1:
+                return (str(asms[0].Name), _assembly_compound_shape(asms[0]))
+
+    body = resolve_body(doc, body_name, create_if_missing=False)
+    shape = getattr(body, "Shape", None)
+    if shape is None or shape.isNull():
+        raise ValueError(f"Body '{body.Name}' has no valid solid shape to render.")
+    return (str(body.Name), shape)
+
+
 def handle_capture_viewport(params: dict[str, Any]) -> dict[str, Any]:
     raw_path = str(params["output_path"]).strip()
     if not raw_path:
@@ -99,18 +133,14 @@ def handle_capture_viewport(params: dict[str, Any]) -> dict[str, Any]:
         raise ValueError("width and height must be in [32, 4096].")
 
     doc = resolve_document(str(params["document_name"]) if params.get("document_name") else None)
-    body = resolve_body(
+    target_name, shape = _resolve_render_target(
         doc,
         str(params["body_name"]) if params.get("body_name") else None,
-        create_if_missing=False,
     )
-    shape = getattr(body, "Shape", None)
-    if shape is None or shape.isNull():
-        raise ValueError(f"Body '{body.Name}' has no valid solid shape to render.")
 
     verts_raw, facets = shape.tessellate(deflection)
     if not verts_raw or not facets:
-        raise RuntimeError(f"Body '{body.Name}' tessellation produced no triangles.")
+        raise RuntimeError(f"'{target_name}' tessellation produced no triangles.")
 
     right, up, forward = _camera_basis(VIEW_DIRECTIONS[view])
     light = _norm(
@@ -157,6 +187,7 @@ def handle_capture_viewport(params: dict[str, Any]) -> dict[str, Any]:
     zbuf = array.array("f", [float("-inf")]) * (width * height)
 
     world_pts = [(float(p.x), float(p.y), float(p.z)) for p in verts_raw]
+    rasterized_triangles = 0
 
     for i0, i1, i2 in facets:
         p0 = world_pts[i0]
@@ -187,6 +218,7 @@ def handle_capture_viewport(params: dict[str, Any]) -> dict[str, Any]:
         if abs(denom) < 1e-8:
             continue
         inv_d = 1.0 / denom
+        tri_hit = False
 
         min_x = max(0, math.floor(min(x0, x1, x2)))
         max_x = min(width - 1, math.ceil(max(x0, x1, x2)))
@@ -202,6 +234,7 @@ def handle_capture_viewport(params: dict[str, Any]) -> dict[str, Any]:
                 w1 = ((y2 - y0) * (xf - x2) + (x0 - x2) * (yf - y2)) * inv_d
                 w2 = 1.0 - w0 - w1
                 if w0 >= -1e-4 and w1 >= -1e-4 and w2 >= -1e-4:
+                    tri_hit = True
                     depth = w0 * z0 + w1 * z1 + w2 * z2
                     idx = row_off + px
                     if depth > zbuf[idx]:
@@ -210,6 +243,11 @@ def handle_capture_viewport(params: dict[str, Any]) -> dict[str, Any]:
                         rgb[p_off] = cr
                         rgb[p_off + 1] = cg
                         rgb[p_off + 2] = cb
+        if tri_hit:
+            rasterized_triangles += 1
+
+    if rasterized_triangles == 0:
+        raise RuntimeError(f"Viewport render of '{target_name}' produced a blank image.")
 
     out_path.parent.mkdir(parents=True, exist_ok=True)
     png_bytes = _encode_png(width, height, rgb)
@@ -220,7 +258,7 @@ def handle_capture_viewport(params: dict[str, Any]) -> dict[str, Any]:
 
     return {
         "document_name": str(doc.Name),
-        "body_name": str(body.Name),
+        "body_name": target_name,
         "view": view,
         "width": width,
         "height": height,

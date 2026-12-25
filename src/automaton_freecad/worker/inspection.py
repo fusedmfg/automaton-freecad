@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from typing import Any
 
 from common import (
@@ -160,32 +161,125 @@ def handle_query_edges(params: dict[str, Any]) -> list[dict[str, Any]]:
     return out
 
 
+def _jacobi_eigenvalues_3x3(m: list[list[float]]) -> list[float]:
+    """Compute exact eigenvalues of a real symmetric 3x3 matrix via Jacobi rotations."""
+    a = [[float(m[i][j]) for j in range(3)] for i in range(3)]
+    for _ in range(50):
+        # Find largest off-diagonal element.
+        p, q = 0, 1
+        max_off = abs(a[0][1])
+        if abs(a[0][2]) > max_off:
+            p, q, max_off = 0, 2, abs(a[0][2])
+        if abs(a[1][2]) > max_off:
+            p, q, max_off = 1, 2, abs(a[1][2])
+        if max_off < 1e-12:
+            break
+        diff = a[q][q] - a[p][p]
+        theta = math.pi / 4.0 if abs(diff) < 1e-15 else 0.5 * math.atan2(2.0 * a[p][q], diff)
+        c = math.cos(theta)
+        s = math.sin(theta)
+        app, aqq, apq = a[p][p], a[q][q], a[p][q]
+        a[p][p] = c * c * app - 2.0 * s * c * apq + s * s * aqq
+        a[q][q] = s * s * app + 2.0 * s * c * apq + c * c * aqq
+        a[p][q] = a[q][p] = 0.0
+        for r in range(3):
+            if r != p and r != q:
+                arp, arq = a[r][p], a[r][q]
+                a[r][p] = a[p][r] = c * arp - s * arq
+                a[r][q] = a[q][r] = s * arp + c * arq
+    return sorted((a[0][0], a[1][1], a[2][2]), reverse=True)
+
+
+def _matrix_of_inertia_3x3(moi: Any) -> list[list[float]]:
+    return [
+        [float(moi.A11), float(moi.A12), float(moi.A13)],
+        [float(moi.A21), float(moi.A22), float(moi.A23)],
+        [float(moi.A31), float(moi.A32), float(moi.A33)],
+    ]
+
+
 def handle_get_mass_properties(params: dict[str, Any]) -> dict[str, Any]:
     _doc, body, shape = _require_body_shape(params)
     density = params.get("density_g_cm3")
     density_val: float | None = None
     mass_grams: float | None = None
     volume_mm3 = float(shape.Volume)
+    area_mm2 = float(shape.Area)
+    if not math.isfinite(volume_mm3) or volume_mm3 <= 0.0:
+        raise ValueError(f"Body '{body.Name}' has invalid volume ({volume_mm3}).")
+    if not math.isfinite(area_mm2) or area_mm2 < 0.0:
+        raise ValueError(f"Body '{body.Name}' has invalid surface area ({area_mm2}).")
     if density is not None:
         density_val = require_positive(density, "density_g_cm3")
         # 1 cm^3 = 1000 mm^3
         mass_grams = volume_mm3 * density_val / 1000.0
+        if not math.isfinite(mass_grams):
+            raise ValueError(f"Body '{body.Name}' computed non-finite mass.")
 
-    # True principal moments of inertia (invariant under part rotation).
-    pp_target = shape
-    if not hasattr(pp_target, "PrincipalProperties") and getattr(shape, "Solids", ()):
-        pp_target = shape.Solids[0]
-    pp = getattr(pp_target, "PrincipalProperties", None)
-    if pp and "Moments" in pp:
-        principal_moments = sorted((float(m) for m in pp["Moments"]), reverse=True)
+    # FreeCAD 26.3 Body.Shape is a Part.Compound; resolve positive-volume solid(s).
+    solids = [
+        s
+        for s in getattr(shape, "Solids", ())
+        if math.isfinite(float(s.Volume)) and float(s.Volume) > 0.0
+    ]
+    if hasattr(shape, "CenterOfMass"):
+        com_list = vec_to_list(shape.CenterOfMass)
+        pp = getattr(shape, "PrincipalProperties", None)
+        if pp and "Moments" in pp:
+            principal_moments = sorted((float(m) for m in pp["Moments"]), reverse=True)
+        elif hasattr(shape, "MatrixOfInertia"):
+            principal_moments = _jacobi_eigenvalues_3x3(
+                _matrix_of_inertia_3x3(shape.MatrixOfInertia)
+            )
+        else:
+            raise ValueError(f"Body '{body.Name}' shape does not expose inertia properties.")
+    elif len(solids) == 1:
+        s0 = solids[0]
+        com_list = vec_to_list(s0.CenterOfMass)
+        pp = getattr(s0, "PrincipalProperties", None)
+        if pp and "Moments" in pp:
+            principal_moments = sorted((float(m) for m in pp["Moments"]), reverse=True)
+        elif hasattr(s0, "MatrixOfInertia"):
+            principal_moments = _jacobi_eigenvalues_3x3(_matrix_of_inertia_3x3(s0.MatrixOfInertia))
+        else:
+            raise ValueError(f"Body '{body.Name}' solid does not expose inertia properties.")
+    elif solids:
+        total_v = sum(float(s.Volume) for s in solids)
+        if not math.isfinite(total_v) or total_v <= 0.0:
+            raise ValueError(f"Body '{body.Name}' has no positive-volume solids.")
+        cx = sum(float(s.CenterOfMass.x) * float(s.Volume) for s in solids) / total_v
+        cy = sum(float(s.CenterOfMass.y) * float(s.Volume) for s in solids) / total_v
+        cz = sum(float(s.CenterOfMass.z) * float(s.Volume) for s in solids) / total_v
+        com_list = [cx, cy, cz]
+        # Parallel-axis theorem summed across all positive-volume solids around combined CoM.
+        combined = [[0.0, 0.0, 0.0], [0.0, 0.0, 0.0], [0.0, 0.0, 0.0]]
+        for s in solids:
+            v = float(s.Volume)
+            local_i = _matrix_of_inertia_3x3(s.MatrixOfInertia)
+            d = [
+                float(s.CenterOfMass.x) - cx,
+                float(s.CenterOfMass.y) - cy,
+                float(s.CenterOfMass.z) - cz,
+            ]
+            d_sq = d[0] * d[0] + d[1] * d[1] + d[2] * d[2]
+            for i in range(3):
+                for j in range(3):
+                    shift = v * ((d_sq if i == j else 0.0) - d[i] * d[j])
+                    combined[i][j] += local_i[i][j] + shift
+        principal_moments = _jacobi_eigenvalues_3x3(combined)
     else:
-        moi = shape.MatrixOfInertia
-        principal_moments = sorted((float(moi.A11), float(moi.A22), float(moi.A33)), reverse=True)
+        raise ValueError(f"Body '{body.Name}' has no positive-volume solid geometry.")
+
+    if not all(math.isfinite(v) for v in com_list):
+        raise ValueError(f"Body '{body.Name}' computed non-finite center of mass.")
+    if not all(math.isfinite(v) for v in principal_moments):
+        raise ValueError(f"Body '{body.Name}' computed non-finite principal moments.")
+
     return {
         "body_name": str(body.Name),
         "volume_mm3": volume_mm3,
-        "surface_area_mm2": float(shape.Area),
-        "center_of_mass_mm": vec_to_list(shape.CenterOfMass),
+        "surface_area_mm2": area_mm2,
+        "center_of_mass_mm": com_list,
         "principal_moments_mm5": principal_moments,
         "density_g_cm3": density_val,
         "mass_grams": mass_grams,

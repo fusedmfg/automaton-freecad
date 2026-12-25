@@ -3,16 +3,41 @@
 > **Parametric engineering tools for your AI agent.**  
 > Typed CAD operations for **FreeCAD 1.x / 26.x**, built-in ISO/ANSI standards, and closed-loop OpenCASCADE verification — zero hallucinated Python scripts.
 
+[![CI](https://github.com/fusedmfg/automaton-freecad/actions/workflows/ci.yml/badge.svg)](https://github.com/fusedmfg/automaton-freecad/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-3776AB.svg)](pyproject.toml)
+[![MCP Tools: 54](https://img.shields.io/badge/MCP%20Tools-54-0ea5e9.svg)](#current-tool-surface-54-mcp-tools)
+[![18-Model Benchmark](https://img.shields.io/badge/Live%20Benchmark-18%2F18%20PASS-16a34a.svg)](docs/BENCHMARK.md)
+[![Changelog](https://img.shields.io/badge/What's%20New-CHANGELOG.md-f59e0b.svg)](CHANGELOG.md)
 
 ## Why Automaton-FreeCAD?
 
 Most FreeCAD MCP integrations expose a thin `execute_code` bridge that asks the LLM to write raw FreeCAD Python from scratch. **Automaton-FreeCAD** provides:
 
-- **Typed, Deterministic Parametric Tools:** Strict Pydantic v2 contracts over `Sketcher`, `PartDesign`, `Assembly`, `TechDraw`, and optional `SheetMetal`.
+- **Typed, Deterministic Parametric Tools:** Strict Pydantic v2 contracts over `Sketcher`, `PartDesign`, `Assembly`, `TechDraw`, and pure-OpenCASCADE `SheetMetal` (zero `execute_code`).
 - **Closed-Loop OpenCASCADE Verification:** Every mutating tool runs inside a document transaction, checks `obj.State`, B-rep validity (`shape.isValid()`), positive volume, bounding box, and non-empty export files, and rolls back automatically on failure.
 - **Zero-Config Headless Execution:** Communicates with a persistent `FreeCADCmd` worker over an authenticated loopback TCP socket (`127.0.0.1:0` + per-session 256-bit token) so host Python versions stay decoupled from FreeCAD's bundled Python runtime.
-- **Live CI Verification:** Every pull request runs real headless FreeCAD 26.3 geometry tests on Linux.
+- **18-Model Live CI Benchmark:** Every pull request builds and verifies 18 engineering models across 7 domains live on headless FreeCAD 26.3 on Linux ([docs/BENCHMARK.md](docs/BENCHMARK.md)).
+
+## Live Showcase (18/18 Models Verified Headless)
+
+Rendered directly from OpenCASCADE B-rep tessellation via `cad_capture_viewport` with zero GPU or GUI dependencies — see the full 18-model gallery and metrics in [docs/BENCHMARK.md](docs/BENCHMARK.md).
+
+| ISO 53 Spur Gear + DIN 6885 Keyway | ANSI / AGMA 2001 Helical Pinion | Lofted Transition Duct |
+| :---: | :---: | :---: |
+| ![ISO Spur Gear](docs/showcase/01_iso_spur_gear.png) | ![ANSI Helical Pinion](docs/showcase/02_ansi_helical_pinion.png) | ![Lofted Transition Duct](docs/showcase/13_lofted_transition_duct.png) |
+| **Swept Hydraulic Tube** | **Bent Sheet Metal Chassis (+ DXF)** | **2:1 Gearbox Assembly (+ TechDraw PDF)** |
+| ![Swept Hydraulic Tube](docs/showcase/14_swept_hydraulic_tube.png) | ![Sheet Metal Chassis](docs/showcase/17_sheet_metal_chassis.png) | ![Gearbox Assembly](docs/showcase/18_gearbox_assembly_and_draft.png) |
+
+## Typed Parametric Tools vs. Raw `execute_code`
+
+| Dimension | Raw `execute_code` Bridges | Automaton-FreeCAD |
+| :--- | :--- | :--- |
+| **Contract & Validation** | Untyped Python strings generated per turn | 54 typed MCP tools with strict Pydantic v2 schemas |
+| **Silent FreeCAD 26.x No-Ops** | Transforms/joints can return `Up-to-date` without moving geometry | Explicit `BaseFeature`/`Tip` wiring, JCS offsets, and geometric delta verification |
+| **Failure Recovery** | Broken features linger in the document tree | Automatic document transaction rollback on invalid B-rep or failed recompute |
+| **Standards Math** | LLM guesses gear/thread tables | Built-in ISO 68-1/261, ASME B1.1, ISO 53/DIN 3960, AGMA 2001, DIN 6885 engines |
+| **CI Proof** | Rarely tested against live CAD | 18/18 engineering models built & checked live on Ubuntu FreeCAD 26.3 CI |
 
 ## Quickstart
 
@@ -57,9 +82,16 @@ uv run ruff format --check .
 uv run mypy src
 uv run pytest -q --tb=short -m "not live_freecad"
 
-# Run live headless FreeCAD tests
+# Run live headless FreeCAD tests (including 18-model benchmark)
 AUTOMATON_FREECAD_LIVE_TESTS=1 uv run pytest -q --tb=short -m live_freecad
+
+# Generate all 18 benchmark artifacts and showcase renders
+uv run python scripts/run_benchmark.py --out-dir output/benchmark --showcase-dir docs/showcase
 ```
+
+## Related Projects
+
+- [`fusedmfg/solidedge-mcp`](https://github.com/fusedmfg/solidedge-mcp) — Sibling `.NET 10` / Windows COM parametric MCP server for **Siemens Solid Edge 2026** sharing the same 18-model engineering benchmark matrix and ISO/ANSI standards engines.
 
 ## License
 
