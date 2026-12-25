@@ -19,6 +19,7 @@ PlaneName = Literal["TopXY", "FrontXZ", "RightYZ"]
 RotationAxis = Literal["X", "Y", "Z"]
 NormalAxis = Literal["+X", "-X", "+Y", "-Y", "+Z", "-Z"]
 ExportFormat = Literal["step", "brep", "stl", "3mf"]
+ImportFormat = Literal["step", "brep", "stl", "3mf"]
 ExtentType = Literal["Length", "ThroughAll", "UpToFirst", "UpToLast"]
 RevolveAxis = Literal["X", "Y", "Z", "H_Axis", "V_Axis"]
 SweepMode = Literal["Standard", "Fixed", "Frenet"]
@@ -890,3 +891,26 @@ class SplitBodyResult(BaseModel):
     plane_normal: list[float]
     original_volume_mm3: float
     created_bodies: list[BodyStateSummary]
+
+
+class ImportModelResult(BaseModel):
+    """Result payload returned by ``cad_import_model``."""
+
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+
+    document_name: str
+    object_name: str
+    object_type: str
+    format: ImportFormat
+    file_path: str
+    size_bytes: int = Field(ge=1)
+    valid: bool
+    solid_count: int = Field(ge=0)
+    face_count: int = Field(ge=0)
+    facet_count: int | None = None
+    point_count: int | None = None
+    is_watertight: bool | None = None
+    volume_mm3: float
+    surface_area_mm2: float
+    bounding_box_mm: BoundingBoxMm
+    size_mm: list[float] = Field(min_length=3, max_length=3)

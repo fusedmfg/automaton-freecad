@@ -14,6 +14,7 @@ from automaton_freecad.protocol import (
     BridgeError,
     DeleteFeatureResult,
     FeatureSummary,
+    ImportModelResult,
     KernelVerification,
     ListVariablesResult,
     RenameFeatureResult,
@@ -315,3 +316,53 @@ def test_lifecycle_and_multibody_result_contracts() -> None:
         RenameFeatureResult.model_validate({**ren_res.model_dump(), "extra": 1})
     with pytest.raises(ValidationError):
         BodyTransformResult.model_validate({**xform_res.model_dump(), "extra": 1})
+
+
+def test_import_model_result_contract() -> None:
+    bbox = BoundingBoxMm(x_min=0.0, y_min=0.0, z_min=0.0, x_max=40.0, y_max=30.0, z_max=20.0)
+    res = ImportModelResult(
+        document_name="Doc",
+        object_name="Import_box",
+        object_type="PartDesign::Body",
+        format="step",
+        file_path="/tmp/box.step",
+        size_bytes=4096,
+        valid=True,
+        solid_count=1,
+        face_count=6,
+        volume_mm3=24000.0,
+        surface_area_mm2=5200.0,
+        bounding_box_mm=bbox,
+        size_mm=[40.0, 30.0, 20.0],
+    )
+    assert ImportModelResult.model_validate_json(res.model_dump_json()) == res
+    with pytest.raises(ValidationError):
+        ImportModelResult.model_validate({**res.model_dump(), "volume_mm3": float("nan")})
+    with pytest.raises(ValidationError):
+        ImportModelResult.model_validate({**res.model_dump(), "size_mm": [40.0, 30.0]})
+    with pytest.raises(ValidationError):
+        ImportModelResult.model_validate({**res.model_dump(), "size_bytes": 0})
+    with pytest.raises(ValidationError):
+        ImportModelResult.model_validate({**res.model_dump(), "format": "stp"})
+    with pytest.raises(ValidationError):
+        ImportModelResult.model_validate({**res.model_dump(), "extra": 1})
+
+    mesh_res = ImportModelResult(
+        document_name="Doc",
+        object_name="StlMesh",
+        object_type="Mesh::Feature",
+        format="stl",
+        file_path="/tmp/box.stl",
+        size_bytes=684,
+        valid=True,
+        solid_count=0,
+        face_count=0,
+        facet_count=12,
+        point_count=8,
+        is_watertight=True,
+        volume_mm3=24000.0,
+        surface_area_mm2=5200.0,
+        bounding_box_mm=bbox,
+        size_mm=[40.0, 30.0, 20.0],
+    )
+    assert ImportModelResult.model_validate_json(mesh_res.model_dump_json()) == mesh_res

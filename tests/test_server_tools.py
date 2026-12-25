@@ -1,4 +1,4 @@
-"""Unit tests verifying MCPServer registration and mock-bridge tool invocations (64 tools)."""
+"""Unit tests verifying MCPServer registration and mock-bridge tool invocations (65 tools)."""
 
 from __future__ import annotations
 
@@ -55,6 +55,7 @@ EXPECTED_TOOLS = {
     "cad_add_bom_table",
     "cad_export_drawing",
     "cad_export_model",
+    "cad_import_model",
     "cad_capture_viewport",
     "cad_list_features",
     "cad_query_faces",
@@ -237,6 +238,32 @@ class _RecordingBridge:
                     {**body_state, "body_name": "Body_Neg"},
                 ],
             }
+        if method == "import_model":
+            return {
+                "document_name": "Doc",
+                "object_name": payload["object_name"] or "Import_part",
+                "object_type": "PartDesign::Body",
+                "format": "step",
+                "file_path": payload["file_path"],
+                "size_bytes": 4096,
+                "valid": True,
+                "solid_count": 1,
+                "face_count": 6,
+                "facet_count": None,
+                "point_count": None,
+                "is_watertight": None,
+                "volume_mm3": 24000.0,
+                "surface_area_mm2": 5200.0,
+                "bounding_box_mm": {
+                    "x_min": 0.0,
+                    "y_min": 0.0,
+                    "z_min": 0.0,
+                    "x_max": 40.0,
+                    "y_max": 30.0,
+                    "z_max": 20.0,
+                },
+                "size_mm": [40.0, 30.0, 20.0],
+            }
         raise AssertionError(f"Unexpected RPC method: {method}")
 
 
@@ -245,7 +272,7 @@ def test_create_server_registers_all_expected_tools() -> None:
     tools = asyncio.run(server.list_tools())
     registered = {t.name for t in tools}
     assert registered == EXPECTED_TOOLS
-    assert len(registered) == 64
+    assert len(registered) == 65
 
 
 def test_server_forwards_extrude_box_and_runs_pure_python_calculators() -> None:
@@ -439,3 +466,25 @@ def test_server_forwards_lifecycle_and_multibody_tools() -> None:
     assert split_call.structured_content is not None
     assert len(split_call.structured_content["created_bodies"]) == 2
     assert bridge.calls[5][0] == "split_body"
+
+    imp_call = asyncio.run(
+        server.call_tool(
+            "cad_import_model",
+            {"file_path": "part.step", "object_name": "ImportedPart"},
+        )
+    )
+    assert not imp_call.is_error
+    assert imp_call.structured_content is not None
+    assert imp_call.structured_content["object_name"] == "ImportedPart"
+    assert bridge.calls[6] == (
+        "import_model",
+        {
+            "file_path": "part.step",
+            "format": None,
+            "object_name": "ImportedPart",
+            "as_body": None,
+            "convert_mesh_to_solid": False,
+            "mesh_tolerance_mm": 0.1,
+            "document_name": None,
+        },
+    )
