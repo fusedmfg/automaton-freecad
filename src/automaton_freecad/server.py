@@ -22,6 +22,7 @@ from automaton_freecad.protocol import (
     AddComponentResult,
     AssemblyResult,
     BendDirection,
+    BindExpressionResult,
     BomResult,
     BooleanOp,
     BoundingBoxResult,
@@ -57,6 +58,7 @@ from automaton_freecad.protocol import (
     InterferenceCheckResult,
     JointResult,
     JointType,
+    ListVariablesResult,
     MassPropertiesResult,
     NormalAxis,
     RevolveAxis,
@@ -70,6 +72,9 @@ from automaton_freecad.protocol import (
     SweepMode,
     ThreadFilter,
     ThreadSpecResult,
+    VariableMutationResult,
+    VariableType,
+    VariableValue,
     ViewportCaptureResult,
     ViewportView,
 )
@@ -1206,6 +1211,97 @@ def create_server(bridge: FreeCADBridge | None = None) -> MCPServer:
             },
         )
         return GeometryCheckResult.model_validate(data)
+
+    @mcp.tool()
+    def cad_add_variable(
+        name: str,
+        var_type: VariableType = "length",
+        value: VariableValue | None = None,
+        expression: str | None = None,
+        varset_name: str = "Params",
+        group: str = "Parameters",
+        description: str = "",
+        document_name: str | None = None,
+    ) -> VariableMutationResult:
+        """Add a typed parameter to an App::VarSet (creating the VarSet if needed).
+
+        Provide exactly one of ``value`` or ``expression``. For signed lengths, use
+        ``var_type="distance"`` because ``length`` rejects negative values.
+        """
+        data = _active_bridge().call(
+            "add_variable",
+            {
+                "name": name,
+                "var_type": var_type,
+                "value": value,
+                "expression": expression,
+                "varset_name": varset_name,
+                "group": group,
+                "description": description,
+                "document_name": document_name,
+            },
+        )
+        return VariableMutationResult.model_validate(data)
+
+    @mcp.tool()
+    def cad_set_variable(
+        name: str,
+        value: VariableValue | None = None,
+        expression: str | None = None,
+        varset_name: str = "Params",
+        document_name: str | None = None,
+    ) -> VariableMutationResult:
+        """Update an existing App::VarSet variable's value or expression and recompute.
+
+        Provide exactly one of ``value`` or ``expression``. Setting a literal ``value``
+        clears any prior expression binding so recompute cannot overwrite it.
+        """
+        data = _active_bridge().call(
+            "set_variable",
+            {
+                "name": name,
+                "value": value,
+                "expression": expression,
+                "varset_name": varset_name,
+                "document_name": document_name,
+            },
+        )
+        return VariableMutationResult.model_validate(data)
+
+    @mcp.tool()
+    def cad_list_variables(
+        varset_name: str | None = None,
+        document_name: str | None = None,
+    ) -> ListVariablesResult:
+        """List App::VarSet variables and object expression bindings in the document."""
+        data = _active_bridge().call(
+            "list_variables",
+            {"varset_name": varset_name, "document_name": document_name},
+        )
+        return ListVariablesResult.model_validate(data)
+
+    @mcp.tool()
+    def cad_bind_expression(
+        object_name: str,
+        property_path: str,
+        expression: str | None = None,
+        document_name: str | None = None,
+    ) -> BindExpressionResult:
+        """Bind or clear (expression=None) a FreeCAD expression on an object property.
+
+        Verifies recompute health across the document, unit compatibility against the
+        property's original physical unit, and B-rep validity of all non-empty bodies.
+        """
+        data = _active_bridge().call(
+            "bind_expression",
+            {
+                "object_name": object_name,
+                "property_path": property_path,
+                "expression": expression,
+                "document_name": document_name,
+            },
+        )
+        return BindExpressionResult.model_validate(data)
 
     return mcp
 

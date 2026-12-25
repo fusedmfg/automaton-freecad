@@ -1,4 +1,4 @@
-"""Unit tests verifying MCPServer registration and mock-bridge tool invocations (37 tools)."""
+"""Unit tests verifying MCPServer registration and mock-bridge tool invocations (58 tools)."""
 
 from __future__ import annotations
 
@@ -62,6 +62,10 @@ EXPECTED_TOOLS = {
     "cad_get_mass_properties",
     "cad_get_bounding_box",
     "cad_check_geometry",
+    "cad_add_variable",
+    "cad_set_variable",
+    "cad_list_variables",
+    "cad_bind_expression",
 }
 
 
@@ -96,6 +100,77 @@ class _RecordingBridge:
                     "recompute_errors": [],
                 },
             }
+        if method == "add_variable":
+            return {
+                "document_name": "Doc",
+                "varset_name": payload["varset_name"],
+                "created_varset": True,
+                "variable": {
+                    "varset_name": payload["varset_name"],
+                    "name": payload["name"],
+                    "var_type": payload["var_type"],
+                    "freecad_type": "App::PropertyLength",
+                    "group": payload["group"],
+                    "description": payload["description"],
+                    "value": payload["value"],
+                    "unit": "mm",
+                    "expression": payload["expression"],
+                },
+                "affected_bodies": [],
+            }
+        if method == "set_variable":
+            return {
+                "document_name": "Doc",
+                "varset_name": payload["varset_name"],
+                "created_varset": False,
+                "variable": {
+                    "varset_name": payload["varset_name"],
+                    "name": payload["name"],
+                    "var_type": "length",
+                    "freecad_type": "App::PropertyLength",
+                    "group": "Parameters",
+                    "description": "",
+                    "value": payload["value"],
+                    "unit": "mm",
+                    "expression": payload["expression"],
+                },
+                "affected_bodies": [],
+            }
+        if method == "list_variables":
+            return {
+                "document_name": "Doc",
+                "varsets": ["Params"],
+                "variables": [
+                    {
+                        "varset_name": "Params",
+                        "name": "Height",
+                        "var_type": "length",
+                        "freecad_type": "App::PropertyLength",
+                        "group": "Parameters",
+                        "description": "",
+                        "value": 55.0,
+                        "unit": "mm",
+                        "expression": None,
+                    }
+                ],
+                "bound_expressions": [
+                    {
+                        "object_name": "Pad",
+                        "property_path": "Length",
+                        "expression": "Params.Height",
+                    }
+                ],
+            }
+        if method == "bind_expression":
+            return {
+                "document_name": "Doc",
+                "object_name": payload["object_name"],
+                "property_path": payload["property_path"],
+                "expression": payload["expression"],
+                "evaluated_value": 40.0,
+                "unit": "mm",
+                "affected_bodies": [],
+            }
         raise AssertionError(f"Unexpected RPC method: {method}")
 
 
@@ -104,7 +179,7 @@ def test_create_server_registers_all_expected_tools() -> None:
     tools = asyncio.run(server.list_tools())
     registered = {t.name for t in tools}
     assert registered == EXPECTED_TOOLS
-    assert len(registered) == 54
+    assert len(registered) == 58
 
 
 def test_server_forwards_extrude_box_and_runs_pure_python_calculators() -> None:
@@ -147,3 +222,82 @@ def test_server_forwards_extrude_box_and_runs_pure_python_calculators() -> None:
     assert not box_call.is_error
     assert box_call.structured_content is not None
     assert box_call.structured_content["verification"]["valid"] is True
+
+
+def test_server_forwards_variable_and_expression_tools() -> None:
+    bridge = _RecordingBridge()
+    server = create_server(bridge=bridge)  # type: ignore[arg-type]
+
+    add_call = asyncio.run(
+        server.call_tool(
+            "cad_add_variable",
+            {
+                "name": "Height",
+                "var_type": "length",
+                "value": 40.0,
+                "group": "Dims",
+                "description": "Box height",
+            },
+        )
+    )
+    assert not add_call.is_error
+    assert add_call.structured_content is not None
+    assert add_call.structured_content["created_varset"] is True
+    assert add_call.structured_content["variable"]["value"] == 40.0
+    assert bridge.calls[0][0] == "add_variable"
+    assert bridge.calls[0][1]["varset_name"] == "Params"
+    assert bridge.calls[0][1]["group"] == "Dims"
+
+    bind_call = asyncio.run(
+        server.call_tool(
+            "cad_bind_expression",
+            {
+                "object_name": "Pad",
+                "property_path": "Length",
+                "expression": "Params.Height",
+            },
+        )
+    )
+    assert not bind_call.is_error
+    assert bind_call.structured_content is not None
+    assert bind_call.structured_content["expression"] == "Params.Height"
+    assert bridge.calls[1] == (
+        "bind_expression",
+        {
+            "object_name": "Pad",
+            "property_path": "Length",
+            "expression": "Params.Height",
+            "document_name": None,
+        },
+    )
+
+    set_call = asyncio.run(
+        server.call_tool(
+            "cad_set_variable",
+            {"name": "Height", "value": 55.0, "varset_name": "Params"},
+        )
+    )
+    assert not set_call.is_error
+    assert set_call.structured_content is not None
+    assert set_call.structured_content["created_varset"] is False
+    assert set_call.structured_content["variable"]["value"] == 55.0
+    assert bridge.calls[2] == (
+        "set_variable",
+        {
+            "name": "Height",
+            "value": 55.0,
+            "expression": None,
+            "varset_name": "Params",
+            "document_name": None,
+        },
+    )
+
+    list_call = asyncio.run(server.call_tool("cad_list_variables", {"varset_name": "Params"}))
+    assert not list_call.is_error
+    assert list_call.structured_content is not None
+    assert list_call.structured_content["varsets"] == ["Params"]
+    assert list_call.structured_content["bound_expressions"][0]["property_path"] == "Length"
+    assert bridge.calls[3] == (
+        "list_variables",
+        {"varset_name": "Params", "document_name": None},
+    )

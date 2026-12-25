@@ -6,12 +6,18 @@ import pytest
 from pydantic import ValidationError
 
 from automaton_freecad.protocol import (
+    BindExpressionResult,
+    BodyStateSummary,
+    BoundExpressionInfo,
     BoundingBoxMm,
     BridgeError,
     KernelVerification,
+    ListVariablesResult,
     RpcRequest,
     RpcResponse,
     SketchShape,
+    VariableInfo,
+    VariableMutationResult,
     WorkerHello,
 )
 
@@ -111,3 +117,114 @@ def test_sketch_shape_valid_kinds(spec: dict[str, object]) -> None:
 def test_sketch_shape_rejects_invalid_specs(bad_spec: dict[str, object]) -> None:
     with pytest.raises(ValidationError):
         SketchShape.model_validate(bad_spec)
+
+
+@pytest.mark.parametrize(
+    ("raw_value", "expected_type"),
+    [
+        (True, bool),
+        (False, bool),
+        (0, int),
+        (1, int),
+        (6, int),
+        (1.5, float),
+        (50.0, float),
+        ("6061-T6", str),
+        ("1.5", str),
+        ("true", str),
+    ],
+)
+def test_variable_info_preserves_strict_value_types(
+    raw_value: bool | int | float | str,
+    expected_type: type[object],
+) -> None:
+    info = VariableInfo(
+        varset_name="Params",
+        name="V",
+        var_type="custom",
+        freecad_type="App::PropertyString",
+        group="Parameters",
+        description="",
+        value=raw_value,
+    )
+    assert type(info.value) is expected_type
+    assert info.value == raw_value
+
+
+def test_variable_info_rejects_non_finite_and_extra_fields() -> None:
+    base = {
+        "varset_name": "Params",
+        "name": "Height",
+        "var_type": "length",
+        "freecad_type": "App::PropertyLength",
+        "group": "Parameters",
+        "description": "",
+        "value": 10.0,
+    }
+    with pytest.raises(ValidationError):
+        VariableInfo.model_validate({**base, "value": float("nan")})
+    with pytest.raises(ValidationError):
+        VariableInfo.model_validate({**base, "value": float("inf")})
+    with pytest.raises(ValidationError):
+        VariableInfo.model_validate({**base, "extra_field": 1})
+
+
+def test_variable_and_expression_result_contracts() -> None:
+    bbox = BoundingBoxMm(x_min=0.0, y_min=0.0, z_min=0.0, x_max=10.0, y_max=20.0, z_max=30.0)
+    body = BodyStateSummary(
+        body_name="Body",
+        valid=True,
+        volume_mm3=6000.0,
+        surface_area_mm2=2200.0,
+        bounding_box_mm=bbox,
+    )
+    var = VariableInfo(
+        varset_name="Params",
+        name="Height",
+        var_type="length",
+        freecad_type="App::PropertyLength",
+        group="Dims",
+        description="Box height",
+        value=30.0,
+        unit="mm",
+        expression=None,
+    )
+    mut = VariableMutationResult(
+        document_name="Doc",
+        varset_name="Params",
+        created_varset=True,
+        variable=var,
+        affected_bodies=[body],
+    )
+    assert VariableMutationResult.model_validate_json(mut.model_dump_json()) == mut
+
+    bound = BoundExpressionInfo(
+        object_name="Pad", property_path="Length", expression="Params.Height"
+    )
+    listed = ListVariablesResult(
+        document_name="Doc",
+        varsets=["Params"],
+        variables=[var],
+        bound_expressions=[bound],
+    )
+    assert ListVariablesResult.model_validate_json(listed.model_dump_json()) == listed
+
+    bind_res = BindExpressionResult(
+        document_name="Doc",
+        object_name="Pad",
+        property_path="Length",
+        expression="Params.Height",
+        evaluated_value=30.0,
+        unit="mm",
+        affected_bodies=[body],
+    )
+    assert BindExpressionResult.model_validate_json(bind_res.model_dump_json()) == bind_res
+
+    with pytest.raises(ValidationError):
+        BodyStateSummary.model_validate({**body.model_dump(), "volume_mm3": float("nan")})
+    with pytest.raises(ValidationError):
+        BodyStateSummary.model_validate({**body.model_dump(), "volume_mm3": float("inf")})
+    with pytest.raises(ValidationError):
+        BoundExpressionInfo.model_validate({**bound.model_dump(), "extra": True})
+    with pytest.raises(ValidationError):
+        BindExpressionResult.model_validate({**bind_res.model_dump(), "extra": True})
