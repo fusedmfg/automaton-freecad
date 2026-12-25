@@ -1,0 +1,43 @@
+name: Bug Report
+description: Report a bug, FreeCAD kernel error, or unexpected CAD behavior in Automaton-FreeCAD
+title: "fix(...): "
+labels: ["bug"]
+body:
+  - type: input
+    id: version
+    attributes:
+      label: Automaton-FreeCAD & FreeCAD Version
+      placeholder: "e.g. automaton-freecad 0.1.0a2, FreeCAD 26.3.0 (headless or GUI addon)"
+    validations:
+      required: true
+  - type: input
+    id: tool
+    attributes:
+      label: MCP Tool(s) Involved
+      placeholder: "e.g. cad_create_gear, cad_add_joint, cad_export_drawing"
+    validations:
+      required: true
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operating System
+      options:
+        - Windows
+        - Linux
+        - macOS
+    validations:
+      required: true
+  - type: textarea
+    id: description
+    attributes:
+      label: What Happened?
+      description: Include the exact tool arguments, error message / KernelVerification output, and what you expected instead.
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Minimal Reproduction Steps
+      placeholder: "1. Call cad_new_document\n2. Call ..."
+    validations:
+      required: false

@@ -1,0 +1,11 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Security Vulnerability (Private Report)
+    url: https://github.com/fusedmfg/automaton-freecad/security/advisories/new
+    about: Please report security vulnerabilities privately rather than in a public issue.
+  - name: Community Discussions (Q&A, Ideas & Show and Tell)
+    url: https://github.com/fusedmfg/automaton-freecad/discussions
+    about: Ask setup questions, share models, or discuss roadmap ideas before opening an issue.
+  - name: Implementation Plan & Roadmap
+    url: https://github.com/fusedmfg/automaton-freecad/blob/main/docs/IMPLEMENTATION-PLAN.md
+    about: Check completed Phases 0-3 and planned Phases 4-5 before opening a duplicate request.

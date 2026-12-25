@@ -1,0 +1,26 @@
+name: Feature Request
+description: Propose a new Automaton-FreeCAD MCP tool or engineering capability
+title: "feat(...): "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: motivation
+    attributes:
+      label: Problem / Motivation
+      description: What FreeCAD workflow is currently blocked or requires a workaround?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Requested Capabilities & Tool Surface
+      description: Describe the proposed tool name(s), key parameters, and expected OpenCASCADE / geometric post-conditions.
+    validations:
+      required: true
+  - type: input
+    id: roadmap
+    attributes:
+      label: Related Roadmap Issue (Optional)
+      placeholder: "e.g. #18, #19, #20 (see docs/IMPLEMENTATION-PLAN.md)"
+    validations:
+      required: false
