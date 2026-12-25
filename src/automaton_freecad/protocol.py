@@ -4,7 +4,16 @@ from __future__ import annotations
 
 from typing import Any, Literal, Self
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    StrictBool,
+    StrictFloat,
+    StrictInt,
+    StrictStr,
+    model_validator,
+)
 
 PlaneName = Literal["TopXY", "FrontXZ", "RightYZ"]
 RotationAxis = Literal["X", "Y", "Z"]
@@ -50,6 +59,8 @@ SketchShapeKind = Literal[
     "spline",
     "polyline",
 ]
+VariableType = Literal["length", "distance", "angle", "float", "integer", "string", "bool"]
+VariableValue = StrictBool | StrictInt | StrictFloat | StrictStr
 
 
 class BridgeError(RuntimeError):
@@ -738,3 +749,78 @@ class StatusResult(BaseModel):
     worker_pid: int | None
     workbenches: dict[str, bool]
     documents: list[DocumentSummary]
+
+
+class BodyStateSummary(BaseModel):
+    """Post-recompute geometric summary of a PartDesign::Body."""
+
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+
+    body_name: str
+    valid: bool
+    volume_mm3: float
+    surface_area_mm2: float
+    bounding_box_mm: BoundingBoxMm
+
+
+class VariableInfo(BaseModel):
+    """Metadata and evaluated value for a single App::VarSet variable."""
+
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+
+    varset_name: str
+    name: str
+    var_type: str
+    freecad_type: str
+    group: str
+    description: str
+    value: VariableValue
+    unit: str | None = None
+    expression: str | None = None
+
+
+class VariableMutationResult(BaseModel):
+    """Result payload returned by ``cad_add_variable`` and ``cad_set_variable``."""
+
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+
+    document_name: str
+    varset_name: str
+    created_varset: bool
+    variable: VariableInfo
+    affected_bodies: list[BodyStateSummary] = Field(default_factory=list)
+
+
+class BoundExpressionInfo(BaseModel):
+    """Active expression binding on a document object property."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    object_name: str
+    property_path: str
+    expression: str
+
+
+class ListVariablesResult(BaseModel):
+    """Result payload returned by ``cad_list_variables``."""
+
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+
+    document_name: str
+    varsets: list[str]
+    variables: list[VariableInfo]
+    bound_expressions: list[BoundExpressionInfo]
+
+
+class BindExpressionResult(BaseModel):
+    """Result payload returned by ``cad_bind_expression``."""
+
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+
+    document_name: str
+    object_name: str
+    property_path: str
+    expression: str | None
+    evaluated_value: VariableValue | None = None
+    unit: str | None = None
+    affected_bodies: list[BodyStateSummary] = Field(default_factory=list)

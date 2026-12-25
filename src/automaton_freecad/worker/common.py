@@ -85,13 +85,19 @@ def ensure_undo_enabled(doc: Any) -> None:
         doc.UndoMode = 1
 
 
-def abort_transaction_safely(doc: Any) -> None:
-    """Abort an open transaction and recompute once without masking the root exception."""
+def abort_transaction_safely(doc: Any, *, cause: BaseException | None = None) -> bool:
+    """Abort an open transaction and recompute once without masking the root exception.
+
+    Returns ``True`` if rollback completed cleanly, ``False`` if abort/recompute failed.
+    """
     try:
         doc.abortTransaction()
         doc.recompute()
-    except Exception:
-        pass
+        return True
+    except Exception as rb_exc:
+        if cause is not None and hasattr(cause, "add_note"):
+            cause.add_note(f"Transaction rollback failed: {rb_exc.__class__.__name__}: {rb_exc}")
+        return False
 
 
 def resolve_body(

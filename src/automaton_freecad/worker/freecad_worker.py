@@ -80,6 +80,12 @@ from techdraw import (  # noqa: E402
     handle_export_drawing,
     handle_new_drawing,
 )
+from variables import (  # noqa: E402
+    handle_add_variable,
+    handle_bind_expression,
+    handle_list_variables,
+    handle_set_variable,
+)
 from viewport import handle_capture_viewport  # noqa: E402
 
 PROBE_WORKBENCHES = (
@@ -172,6 +178,10 @@ HANDLERS = {
     "get_mass_properties": handle_get_mass_properties,
     "get_bounding_box": handle_get_bounding_box,
     "check_geometry": handle_check_geometry,
+    "add_variable": handle_add_variable,
+    "set_variable": handle_set_variable,
+    "list_variables": handle_list_variables,
+    "bind_expression": handle_bind_expression,
 }
 
 
