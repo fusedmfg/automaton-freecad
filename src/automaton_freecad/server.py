@@ -1068,7 +1068,7 @@ def create_server(bridge: FreeCADBridge | None = None) -> MCPServer:
         document_name: str | None = None,
         object_name: str | None = None,
     ) -> ExportModelResult:
-        """Export document solids to STEP, BREP, STL, or 3MF and verify a non-empty file."""
+        """Export document solids or an Assembly::AssemblyObject to STEP, BREP, STL, or 3MF."""
         params: dict[str, Any] = {
             "output_path": output_path,
             "format": format,
@@ -1088,7 +1088,7 @@ def create_server(bridge: FreeCADBridge | None = None) -> MCPServer:
         body_name: str | None = None,
         document_name: str | None = None,
     ) -> ViewportCaptureResult:
-        """Render a shaded headless orthographic PNG of a body via tessellation z-buffering."""
+        """Render a shaded headless orthographic PNG of a body or assembly via z-buffering."""
         data = _active_bridge().call(
             "capture_viewport",
             {

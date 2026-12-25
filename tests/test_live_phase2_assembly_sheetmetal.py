@@ -16,6 +16,7 @@ from automaton_freecad.protocol import (
     BomResult,
     ComponentSummary,
     DocumentSummary,
+    ExportModelResult,
     FaceInfo,
     FlatPatternDxfResult,
     GeometryCheckResult,
@@ -430,6 +431,181 @@ def test_live_sheet_metal_flanges_hem_and_flat_pattern_dxf(tmp_path: Path) -> No
         from test_live_phase1_solids import _assert_png_has_shaded_geometry
 
         _assert_png_has_shaded_geometry(png_path)
+        bridge.call("close_document", {"name": doc.name})
+    finally:
+        bridge.close()
+
+
+@pytest.mark.live_freecad
+def test_live_assembly_viewport_and_exports_with_link(tmp_path: Path) -> None:
+    _require_freecad()
+    bridge = FreeCADBridge()
+    try:
+        doc = DocumentSummary.model_validate(bridge.call("new_document", {"name": "AsmExpDoc"}))
+        bridge.call(
+            "extrude_box",
+            {
+                "length_mm": 40.0,
+                "width_mm": 30.0,
+                "height_mm": 10.0,
+                "body_name": "BasePlate",
+                "document_name": doc.name,
+            },
+        )
+        bridge.call(
+            "extrude_cylinder",
+            {
+                "radius_mm": 5.0,
+                "height_mm": 12.0,
+                "body_name": "Post",
+                "document_name": doc.name,
+            },
+        )
+        asm = AssemblyResult.model_validate(
+            bridge.call("new_assembly", {"name": "ExportAsm", "document_name": doc.name})
+        )
+        c_base = AddComponentResult.model_validate(
+            bridge.call(
+                "add_component",
+                {
+                    "source_object": "BasePlate",
+                    "assembly_name": asm.assembly_name,
+                    "document_name": doc.name,
+                },
+            )
+        )
+        c_post1 = AddComponentResult.model_validate(
+            bridge.call(
+                "add_component",
+                {
+                    "source_object": "Post",
+                    "use_link": True,
+                    "position_mm": [10.0, 15.0, 10.0],
+                    "assembly_name": asm.assembly_name,
+                    "document_name": doc.name,
+                },
+            )
+        )
+        c_post2 = AddComponentResult.model_validate(
+            bridge.call(
+                "add_component",
+                {
+                    "source_object": "Post",
+                    "use_link": True,
+                    "position_mm": [30.0, 15.0, 10.0],
+                    "assembly_name": asm.assembly_name,
+                    "document_name": doc.name,
+                },
+            )
+        )
+        assert c_post1.component_name != c_post2.component_name
+        expected_names = {c_base.component_name, c_post1.component_name, c_post2.component_name}
+
+        # Viewport render targeting Assembly::AssemblyObject directly
+        png_path = tmp_path / "asm_iso.png"
+        shot = ViewportCaptureResult.model_validate(
+            bridge.call(
+                "capture_viewport",
+                {
+                    "output_path": str(png_path),
+                    "view": "isometric",
+                    "width": 400,
+                    "height": 300,
+                    "body_name": asm.assembly_name,
+                    "document_name": doc.name,
+                },
+            )
+        )
+        assert shot.body_name == asm.assembly_name
+        assert shot.size_bytes > 500
+        assert shot.triangle_count >= 24
+        from test_live_phase1_solids import _assert_png_has_shaded_geometry
+
+        _assert_png_has_shaded_geometry(png_path)
+
+        # Verify STEP, BREP, STL, 3MF exports targeting the assembly
+        step_path = tmp_path / "asm.step"
+        exp_step = ExportModelResult.model_validate(
+            bridge.call(
+                "export_model",
+                {
+                    "output_path": str(step_path),
+                    "object_name": asm.assembly_name,
+                    "document_name": doc.name,
+                },
+            )
+        )
+        assert set(exp_step.object_names) == expected_names
+        assert exp_step.size_bytes > 500
+        step_txt = step_path.read_text(encoding="utf-8", errors="ignore")
+        assert "ISO-10303-21" in step_txt
+        assert "END-ISO-10303-21" in step_txt
+
+        brep_path = tmp_path / "asm.brep"
+        exp_brep = ExportModelResult.model_validate(
+            bridge.call(
+                "export_model",
+                {
+                    "output_path": str(brep_path),
+                    "object_name": asm.assembly_name,
+                    "document_name": doc.name,
+                },
+            )
+        )
+        assert set(exp_brep.object_names) == expected_names
+        assert exp_brep.size_bytes > 200
+        assert "DBRep_DrawableShape" in brep_path.read_text(encoding="utf-8", errors="ignore")
+
+        stl_path = tmp_path / "asm.stl"
+        exp_stl = ExportModelResult.model_validate(
+            bridge.call(
+                "export_model",
+                {
+                    "output_path": str(stl_path),
+                    "object_name": asm.assembly_name,
+                    "document_name": doc.name,
+                },
+            )
+        )
+        assert set(exp_stl.object_names) == expected_names
+        assert exp_stl.size_bytes > 200
+
+        mf_path = tmp_path / "asm.3mf"
+        exp_3mf = ExportModelResult.model_validate(
+            bridge.call(
+                "export_model",
+                {
+                    "output_path": str(mf_path),
+                    "object_name": asm.assembly_name,
+                    "document_name": doc.name,
+                },
+            )
+        )
+        assert set(exp_3mf.object_names) == expected_names
+        assert exp_3mf.size_bytes > 500
+        assert mf_path.read_bytes()[:4] == b"PK\x03\x04"
+
+        # Verify no temporary export objects leaked into the live document
+        doc_before_count = doc_after_count = len(
+            bridge.call("list_features", {"document_name": doc.name})
+        )
+        assert doc_before_count > 0
+        # Also verify default export (omitted object_name) resolves the assembly and App::Links
+        auto_step = tmp_path / "asm_auto.step"
+        exp_auto = ExportModelResult.model_validate(
+            bridge.call(
+                "export_model",
+                {"output_path": str(auto_step), "document_name": doc.name},
+            )
+        )
+        assert set(exp_auto.object_names) == expected_names
+        assert auto_step.stat().st_size > 500
+        feats = bridge.call("list_features", {"document_name": doc.name})
+        assert len(feats) == doc_after_count
+        assert not any("_AutomatonExportTmp" in f["name"] for f in feats)
+        open_docs = [d["name"] for d in bridge.call("list_documents")]
+        assert "_AutomatonExportTmp" not in open_docs
+
         bridge.call("close_document", {"name": doc.name})
     finally:
         bridge.close()

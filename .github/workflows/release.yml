@@ -1,0 +1,293 @@
+name: Release PyPI & MCP Registry
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      publish_pypi:
+        description: "Publish sdist/wheel to PyPI via Trusted Publishing (OIDC)"
+        required: false
+        type: boolean
+        default: false
+      publish_mcp_registry:
+        description: "Publish server.json to Official MCP Registry via GitHub OIDC"
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  hygiene-guard:
+    name: Hygiene & Binary Guard
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Check for forbidden binaries and private files
+        shell: bash
+        run: |
+          set -euo pipefail
+          BAD_FILES=$(git ls-files | grep -Ei '(^docs/private/|^SESSION-.*-BRIEFING\.md$|\.(dll|tlb|ocx|exe|msi|so|pyd|whl|AppImage)$)' || true)
+          if [ -n "$BAD_FILES" ]; then
+            echo "::error::Forbidden tracked files detected:"
+            echo "$BAD_FILES"
+            exit 1
+          fi
+          echo "Hygiene guard passed: 0 forbidden tracked files."
+
+  verify-and-build:
+    name: Verify, Test & Build Distributions
+    needs: hygiene-guard
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    outputs:
+      version: ${{ steps.ver.outputs.version }}
+      prerelease: ${{ steps.ver.outputs.prerelease }}
+    env:
+      FREECAD_VERSION: "26.3"
+      FREECAD_APPIMAGE: "FreeCAD_26.3-Linux-x86_64.AppImage"
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - name: Install dependencies
+        run: uv sync --locked --group dev
+
+      - name: Verify version synchronization across package metadata
+        id: ver
+        shell: bash
+        run: |
+          uv run python - <<'PY'
+          import json
+          import os
+          import re
+          import tomllib
+          from pathlib import Path
+
+          pyproject = tomllib.loads(Path("pyproject.toml").read_text(encoding="utf-8"))
+          py_ver = pyproject["project"]["version"]
+
+          init_txt = Path("src/automaton_freecad/__init__.py").read_text(encoding="utf-8")
+          m = re.search(r'^__version__\s*=\s*"([^"]+)"', init_txt, flags=re.MULTILINE)
+          assert m is not None, "__version__ not found in src/automaton_freecad/__init__.py"
+          init_ver = m.group(1)
+
+          server_json = json.loads(Path("server.json").read_text(encoding="utf-8"))
+          srv_ver = server_json["version"]
+          pkg_ver = server_json["packages"][0]["version"]
+
+          assert py_ver == init_ver == srv_ver == pkg_ver, (
+              f"Version mismatch: pyproject={py_ver}, __init__={init_ver}, "
+              f"server.json={srv_ver}, packages[0]={pkg_ver}"
+          )
+
+          ref_type = os.environ.get("GITHUB_REF_TYPE", "")
+          ref_name = os.environ.get("GITHUB_REF_NAME", "")
+          if ref_type == "tag":
+              tag_ver = ref_name.removeprefix("v")
+              assert tag_ver == py_ver, f"Tag version '{tag_ver}' != package version '{py_ver}'"
+
+          is_pre = bool(re.search(r"(?:(?:a|b|rc)\d+(?:\.post\d+)?|\.dev\d+)$", py_ver))
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as fh:
+              fh.write(f"version={py_ver}\n")
+              fh.write(f"prerelease={'true' if is_pre else 'false'}\n")
+          print(f"Verified version {py_ver} (prerelease={is_pre})")
+          PY
+
+      - name: Ruff lint, format check, mypy, and unit tests
+        run: |
+          uv run ruff check .
+          uv run ruff format --check .
+          uv run mypy src
+          uv run pytest -q --tb=short -m "not live_freecad"
+
+      - name: Install headless OpenGL/X11 runtime libraries
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends libgl1 libglu1-mesa libxkbcommon0 libdbus-1-3 libegl1 curl
+
+      - name: Cache extracted FreeCAD AppImage
+        id: freecad-cache
+        uses: actions/cache@v4
+        with:
+          path: /tmp/freecad-appimage
+          key: freecad-linux-x86_64-${{ env.FREECAD_VERSION }}
+
+      - name: Download and extract FreeCAD AppImage
+        if: steps.freecad-cache.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p /tmp/freecad-appimage
+          cd /tmp/freecad-appimage
+          curl -fsSL -o "${{ env.FREECAD_APPIMAGE }}" \
+            "https://github.com/FreeCAD/FreeCAD/releases/download/${{ env.FREECAD_VERSION }}/${{ env.FREECAD_APPIMAGE }}"
+          chmod +x "${{ env.FREECAD_APPIMAGE }}"
+          ./"${{ env.FREECAD_APPIMAGE }}" --appimage-extract >/dev/null
+          rm -f "${{ env.FREECAD_APPIMAGE }}"
+
+      - name: Run live headless FreeCAD tests (including 18-model benchmark)
+        env:
+          AUTOMATON_FREECAD_LIVE_TESTS: "1"
+        run: |
+          set -euo pipefail
+          FC_CMD=$(find /tmp/freecad-appimage/squashfs-root -type f \( -name "freecadcmd" -o -name "FreeCADCmd" \) -executable | head -n 1)
+          if [ -z "${FC_CMD}" ]; then
+            echo "::error::Could not locate freecadcmd inside extracted AppImage."
+            exit 1
+          fi
+          export AUTOMATON_FREECAD_BIN="${FC_CMD}"
+          uv run automaton-freecad doctor
+          uv run pytest -q --tb=short -m live_freecad
+
+      - name: Build sdist and wheel
+        run: |
+          rm -rf dist
+          uv build
+          cd dist
+          sha256sum *.whl *.tar.gz > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Smoke-test wheel installation in clean virtual environment
+        run: |
+          set -euo pipefail
+          python3 -m venv /tmp/wheel-smoke
+          /tmp/wheel-smoke/bin/pip install --quiet dist/*.whl
+          /tmp/wheel-smoke/bin/automaton-freecad --version
+          /tmp/wheel-smoke/bin/python -c "from pathlib import Path; import automaton_freecad.server as s, automaton_freecad.worker as w; assert s.create_server(); wp = Path(w.__file__).parent; assert (wp / 'freecad_worker.py').is_file() and (wp / 'inspection.py').is_file()"
+          rm -rf /tmp/wheel-smoke
+
+      - name: Generate SLSA Build Provenance Attestations
+        uses: actions/attest-build-provenance@v4
+        with:
+          subject-path: |
+            dist/*.whl
+            dist/*.tar.gz
+
+      - name: Upload built distributions
+        uses: actions/upload-artifact@v4
+        with:
+          name: dist-packages
+          path: dist/
+          retention-days: 14
+
+  publish-pypi:
+    name: Publish to PyPI (OIDC Trusted Publishing)
+    needs: verify-and-build
+    if: startsWith(github.ref, 'refs/tags/v') || inputs.publish_pypi == true
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi
+      url: https://pypi.org/p/automaton-freecad
+    permissions:
+      id-token: write
+    steps:
+      - name: Download built distributions
+        uses: actions/download-artifact@v4
+        with:
+          name: dist-packages
+          path: dist/
+
+      - name: Publish package distributions to PyPI
+        uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          packages-dir: dist/
+
+  github-release:
+    name: Create GitHub Release
+    needs: [verify-and-build, publish-pypi]
+    if: |
+      always()
+      && startsWith(github.ref, 'refs/tags/v')
+      && needs.verify-and-build.result == 'success'
+      && needs.publish-pypi.result == 'success'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download built distributions
+        uses: actions/download-artifact@v4
+        with:
+          name: dist-packages
+          path: dist/
+
+      - name: Verify checksums before publishing release
+        run: |
+          cd dist
+          sha256sum -c SHA256SUMS.txt
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          prerelease: ${{ needs.verify-and-build.outputs.prerelease == 'true' }}
+          files: |
+            dist/*.whl
+            dist/*.tar.gz
+            dist/SHA256SUMS.txt
+
+  publish-mcp-registry:
+    name: Publish to Official MCP Registry (OIDC)
+    needs: [verify-and-build, publish-pypi]
+    if: |
+      always()
+      && (startsWith(github.ref, 'refs/tags/v') || inputs.publish_mcp_registry == true)
+      && needs.verify-and-build.result == 'success'
+      && (needs.publish-pypi.result == 'success' || needs.publish-pypi.result == 'skipped')
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+      contents: read
+    env:
+      MCP_PUBLISHER_VERSION: "v1.8.41"
+      MCP_PUBLISHER_SHA256: "19c312e8ca959461cdcd66dd64439a0cbfba0ba0ad546faf9ab2b69d66955821"
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Wait for PyPI package version to be indexed
+        env:
+          PKG_VERSION: ${{ needs.verify-and-build.outputs.version }}
+        run: |
+          set -euo pipefail
+          URL="https://pypi.org/pypi/automaton-freecad/${PKG_VERSION}/json"
+          for attempt in $(seq 1 16); do
+            if curl -fsSL "${URL}" >/dev/null 2>&1; then
+              echo "PyPI indexed automaton-freecad==${PKG_VERSION}."
+              exit 0
+            fi
+            echo "Waiting for PyPI index (${attempt}/16)..."
+            sleep 15
+          done
+          echo "::error::Timed out waiting for ${URL} to become available."
+          exit 1
+
+      - name: Install mcp-publisher and publish server.json
+        run: |
+          set -euo pipefail
+          TAR_PATH="${RUNNER_TEMP}/mcp-publisher.tar.gz"
+          PUB_DIR="${RUNNER_TEMP}/mcp-publisher"
+          mkdir -p "${PUB_DIR}"
+          curl -fsSL -o "${TAR_PATH}" \
+            "https://github.com/modelcontextprotocol/registry/releases/download/${MCP_PUBLISHER_VERSION}/mcp-publisher_linux_amd64.tar.gz"
+          echo "${MCP_PUBLISHER_SHA256}  ${TAR_PATH}" | sha256sum -c -
+          tar -xzf "${TAR_PATH}" -C "${PUB_DIR}"
+          PUB_BIN="${PUB_DIR}/mcp-publisher"
+          "${PUB_BIN}" validate server.json
+          "${PUB_BIN}" login github-oidc
+          "${PUB_BIN}" publish

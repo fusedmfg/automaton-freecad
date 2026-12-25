@@ -104,6 +104,7 @@ jobs:
       - name: Locate FreeCADCmd and run doctor + live tests
         env:
           AUTOMATON_FREECAD_LIVE_TESTS: "1"
+          AUTOMATON_FREECAD_BENCHMARK_OUT: output/benchmark
         run: |
           set -euo pipefail
           FC_CMD=$(find /tmp/freecad-appimage/squashfs-root -type f \( -name "freecadcmd" -o -name "FreeCADCmd" \) -executable | head -n 1)
@@ -116,3 +117,20 @@ jobs:
           export AUTOMATON_FREECAD_BIN="${FC_CMD}"
           uv run automaton-freecad doctor
           uv run pytest -q --tb=short -m live_freecad
+
+      - name: Publish 18-model benchmark summary
+        if: always()
+        shell: bash
+        run: |
+          if [ -f output/benchmark/summary.md ]; then
+            cat output/benchmark/summary.md >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Upload 18-model benchmark artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: benchmark-18-models
+          path: output/benchmark/
+          if-no-files-found: ignore
+          retention-days: 14
