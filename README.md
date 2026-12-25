@@ -95,6 +95,13 @@ AUTOMATON_FREECAD_LIVE_TESTS=1 uv run pytest -q --tb=short -m live_freecad
 uv run python scripts/run_benchmark.py --out-dir output/benchmark --showcase-dir docs/showcase
 ```
 
+## Roadmap, Community & Support
+
+- **Roadmap & Tracking:** [GitHub Project Board](https://github.com/users/fusedmfg/projects/4) • [Milestones](https://github.com/fusedmfg/automaton-freecad/milestones) • [Issues](https://github.com/fusedmfg/automaton-freecad/issues) • [Implementation Plan](docs/IMPLEMENTATION-PLAN.md)
+- **Community:** [Discussions](https://github.com/fusedmfg/automaton-freecad/discussions) (Q&A, Ideas, Show & Tell) • [Welcome Post](https://github.com/fusedmfg/automaton-freecad/discussions/25)
+- **Contributing & Security:** [CONTRIBUTING.md](CONTRIBUTING.md) • [SECURITY.md](SECURITY.md) *(private vulnerability reporting enabled)*
+- **Sponsor:** [GitHub Sponsors](https://github.com/sponsors/fusedmfg) • [Ko-fi](https://ko-fi.com/getfused)
+
 ## Related Projects
 
 - [`fusedmfg/solidedge-mcp`](https://github.com/fusedmfg/solidedge-mcp) — Sibling `.NET 10` / Windows COM parametric MCP server for **Siemens Solid Edge 2026** sharing the same 18-model engineering benchmark matrix and ISO/ANSI standards engines.
