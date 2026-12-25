@@ -34,6 +34,10 @@ def test_server_json_mcp_registry_contract() -> None:
     assert pkg["registryType"] == "pypi"
     assert pkg["identifier"] == "automaton-freecad"
     assert pkg["transport"]["type"] == "stdio"
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    assert f"mcp-name: {server_json['name']}" in readme, (
+        f"README.md missing Official MCP Registry marker 'mcp-name: {server_json['name']}'"
+    )
 
 
 def test_release_workflow_contains_oidc_slsa_and_registry_steps() -> None:
