@@ -1,4 +1,4 @@
-"""Unit tests verifying MCPServer registration and mock-bridge tool invocations (58 tools)."""
+"""Unit tests verifying MCPServer registration and mock-bridge tool invocations (64 tools)."""
 
 from __future__ import annotations
 
@@ -66,6 +66,12 @@ EXPECTED_TOOLS = {
     "cad_set_variable",
     "cad_list_variables",
     "cad_bind_expression",
+    "cad_delete_feature",
+    "cad_set_feature_suppressed",
+    "cad_rename_feature",
+    "cad_scale_body",
+    "cad_mirror_body",
+    "cad_split_body",
 }
 
 
@@ -171,6 +177,66 @@ class _RecordingBridge:
                 "unit": "mm",
                 "affected_bodies": [],
             }
+        body_state = {
+            "body_name": "Body",
+            "valid": True,
+            "volume_mm3": 1000.0,
+            "surface_area_mm2": 600.0,
+            "bounding_box_mm": {
+                "x_min": 0.0,
+                "y_min": 0.0,
+                "z_min": 0.0,
+                "x_max": 10.0,
+                "y_max": 10.0,
+                "z_max": 10.0,
+            },
+        }
+        if method == "delete_feature":
+            return {
+                "document_name": "Doc",
+                "body_name": "Body",
+                "deleted_features": [payload["feature_name"]],
+                "new_tip": "Pad",
+                "body_state": body_state,
+            }
+        if method == "set_feature_suppressed":
+            return {
+                "document_name": "Doc",
+                "body_name": "Body",
+                "feature_name": payload["feature_name"],
+                "suppressed": payload["suppressed"],
+                "body_state": body_state,
+            }
+        if method == "rename_feature":
+            return {
+                "document_name": "Doc",
+                "body_name": "Body",
+                "name": payload["feature_name"],
+                "old_label": payload["feature_name"],
+                "new_label": payload["new_label"],
+                "type_id": "PartDesign::Pad",
+            }
+        if method in ("scale_body", "mirror_body"):
+            return {
+                "document_name": "Doc",
+                "source_body_name": "Body",
+                "body_name": payload["new_body_name"] or "Body_Out",
+                "operation": "scale" if method == "scale_body" else "mirror",
+                "body_state": {**body_state, "body_name": payload["new_body_name"] or "Body_Out"},
+            }
+        if method == "split_body":
+            return {
+                "document_name": "Doc",
+                "source_body_name": "Body",
+                "keep": payload["keep"],
+                "plane_origin_mm": [0.0, 0.0, 0.0],
+                "plane_normal": [1.0, 0.0, 0.0],
+                "original_volume_mm3": 2000.0,
+                "created_bodies": [
+                    {**body_state, "body_name": "Body_Pos"},
+                    {**body_state, "body_name": "Body_Neg"},
+                ],
+            }
         raise AssertionError(f"Unexpected RPC method: {method}")
 
 
@@ -179,7 +245,7 @@ def test_create_server_registers_all_expected_tools() -> None:
     tools = asyncio.run(server.list_tools())
     registered = {t.name for t in tools}
     assert registered == EXPECTED_TOOLS
-    assert len(registered) == 58
+    assert len(registered) == 64
 
 
 def test_server_forwards_extrude_box_and_runs_pure_python_calculators() -> None:
@@ -301,3 +367,75 @@ def test_server_forwards_variable_and_expression_tools() -> None:
         "list_variables",
         {"varset_name": "Params", "document_name": None},
     )
+
+
+def test_server_forwards_lifecycle_and_multibody_tools() -> None:
+    bridge = _RecordingBridge()
+    server = create_server(bridge=bridge)  # type: ignore[arg-type]
+
+    del_call = asyncio.run(
+        server.call_tool(
+            "cad_delete_feature",
+            {"feature_name": "Fillet", "delete_profile_sketch": True},
+        )
+    )
+    assert not del_call.is_error
+    assert del_call.structured_content is not None
+    assert del_call.structured_content["new_tip"] == "Pad"
+    assert bridge.calls[0][0] == "delete_feature"
+    assert bridge.calls[0][1]["delete_profile_sketch"] is True
+
+    sup_call = asyncio.run(
+        server.call_tool(
+            "cad_set_feature_suppressed",
+            {"feature_name": "Pocket", "suppressed": True},
+        )
+    )
+    assert not sup_call.is_error
+    assert sup_call.structured_content is not None
+    assert sup_call.structured_content["suppressed"] is True
+    assert bridge.calls[1][0] == "set_feature_suppressed"
+
+    ren_call = asyncio.run(
+        server.call_tool(
+            "cad_rename_feature",
+            {"feature_name": "Pad", "new_label": "MainBlock"},
+        )
+    )
+    assert not ren_call.is_error
+    assert ren_call.structured_content is not None
+    assert ren_call.structured_content["new_label"] == "MainBlock"
+    assert bridge.calls[2][0] == "rename_feature"
+
+    scale_call = asyncio.run(
+        server.call_tool(
+            "cad_scale_body",
+            {"scale_x": 2.0, "new_body_name": "Scaled"},
+        )
+    )
+    assert not scale_call.is_error
+    assert scale_call.structured_content is not None
+    assert scale_call.structured_content["operation"] == "scale"
+    assert bridge.calls[3][0] == "scale_body"
+
+    mirror_call = asyncio.run(
+        server.call_tool(
+            "cad_mirror_body",
+            {"plane": "FrontXZ", "offset_mm": 10.0, "new_body_name": "Mirrored"},
+        )
+    )
+    assert not mirror_call.is_error
+    assert mirror_call.structured_content is not None
+    assert mirror_call.structured_content["operation"] == "mirror"
+    assert bridge.calls[4][0] == "mirror_body"
+
+    split_call = asyncio.run(
+        server.call_tool(
+            "cad_split_body",
+            {"plane": "RightYZ", "offset_mm": 15.0, "keep": "both"},
+        )
+    )
+    assert not split_call.is_error
+    assert split_call.structured_content is not None
+    assert len(split_call.structured_content["created_bodies"]) == 2
+    assert bridge.calls[5][0] == "split_body"

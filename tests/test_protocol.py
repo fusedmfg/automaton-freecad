@@ -8,14 +8,20 @@ from pydantic import ValidationError
 from automaton_freecad.protocol import (
     BindExpressionResult,
     BodyStateSummary,
+    BodyTransformResult,
     BoundExpressionInfo,
     BoundingBoxMm,
     BridgeError,
+    DeleteFeatureResult,
+    FeatureSummary,
     KernelVerification,
     ListVariablesResult,
+    RenameFeatureResult,
     RpcRequest,
     RpcResponse,
     SketchShape,
+    SplitBodyResult,
+    SuppressFeatureResult,
     VariableInfo,
     VariableMutationResult,
     WorkerHello,
@@ -228,3 +234,84 @@ def test_variable_and_expression_result_contracts() -> None:
         BoundExpressionInfo.model_validate({**bound.model_dump(), "extra": True})
     with pytest.raises(ValidationError):
         BindExpressionResult.model_validate({**bind_res.model_dump(), "extra": True})
+
+
+def test_lifecycle_and_multibody_result_contracts() -> None:
+    bbox = BoundingBoxMm(x_min=0.0, y_min=0.0, z_min=0.0, x_max=10.0, y_max=20.0, z_max=30.0)
+    body = BodyStateSummary(
+        body_name="Body",
+        valid=True,
+        volume_mm3=6000.0,
+        surface_area_mm2=2200.0,
+        bounding_box_mm=bbox,
+    )
+    feat = FeatureSummary(
+        name="Pad",
+        label="Pad",
+        type_id="PartDesign::Pad",
+        state=["Up-to-date"],
+        is_tip=True,
+        has_valid_shape=True,
+    )
+    assert feat.suppressed is False
+
+    del_res = DeleteFeatureResult(
+        document_name="Doc",
+        body_name="Body",
+        deleted_features=["Pocket", "PocketSketch"],
+        new_tip="Pad",
+        body_state=body,
+    )
+    assert DeleteFeatureResult.model_validate_json(del_res.model_dump_json()) == del_res
+
+    sup_res = SuppressFeatureResult(
+        document_name="Doc",
+        body_name="Body",
+        feature_name="Pocket",
+        suppressed=True,
+        body_state=body,
+    )
+    assert SuppressFeatureResult.model_validate_json(sup_res.model_dump_json()) == sup_res
+
+    ren_res = RenameFeatureResult(
+        document_name="Doc",
+        body_name="Body",
+        name="Pad",
+        old_label="Pad",
+        new_label="MainBlock",
+        type_id="PartDesign::Pad",
+    )
+    assert RenameFeatureResult.model_validate_json(ren_res.model_dump_json()) == ren_res
+
+    xform_res = BodyTransformResult(
+        document_name="Doc",
+        source_body_name="Body",
+        body_name="Body_Scaled",
+        operation="scale",
+        body_state={**body.model_dump(), "body_name": "Body_Scaled"},
+    )
+    assert BodyTransformResult.model_validate_json(xform_res.model_dump_json()) == xform_res
+
+    split_res = SplitBodyResult(
+        document_name="Doc",
+        source_body_name="Body",
+        keep="both",
+        plane_origin_mm=[10.0, 0.0, 0.0],
+        plane_normal=[1.0, 0.0, 0.0],
+        original_volume_mm3=6000.0,
+        created_bodies=[body],
+    )
+    assert SplitBodyResult.model_validate_json(split_res.model_dump_json()) == split_res
+
+    with pytest.raises(ValidationError):
+        SplitBodyResult.model_validate(
+            {**split_res.model_dump(), "original_volume_mm3": float("nan")}
+        )
+    with pytest.raises(ValidationError):
+        DeleteFeatureResult.model_validate({**del_res.model_dump(), "extra": 1})
+    with pytest.raises(ValidationError):
+        SuppressFeatureResult.model_validate({**sup_res.model_dump(), "extra": 1})
+    with pytest.raises(ValidationError):
+        RenameFeatureResult.model_validate({**ren_res.model_dump(), "extra": 1})
+    with pytest.raises(ValidationError):
+        BodyTransformResult.model_validate({**xform_res.model_dump(), "extra": 1})
