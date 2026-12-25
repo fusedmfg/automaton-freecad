@@ -10,6 +10,7 @@
 [![CI](https://github.com/fusedmfg/automaton-freecad/actions/workflows/ci.yml/badge.svg)](https://github.com/fusedmfg/automaton-freecad/actions/workflows/ci.yml)
 [![Latest Release](https://img.shields.io/github/v/release/fusedmfg/automaton-freecad?include_prereleases&label=Release)](https://github.com/fusedmfg/automaton-freecad/releases)
 [![PyPI](https://img.shields.io/pypi/v/automaton-freecad?include_prereleases&label=PyPI)](https://pypi.org/project/automaton-freecad/)
+[![Official MCP Registry](https://img.shields.io/badge/MCP%20Registry-Official-10b981.svg)](https://registry.modelcontextprotocol.io/v0/servers?search=io.github.fusedmfg/automaton-freecad)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-3776AB.svg)](pyproject.toml)
 [![MCP Tools: 54](https://img.shields.io/badge/MCP%20Tools-54-0ea5e9.svg)](#current-tool-surface-54-mcp-tools)
