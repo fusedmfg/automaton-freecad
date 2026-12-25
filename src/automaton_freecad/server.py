@@ -23,6 +23,7 @@ from automaton_freecad.protocol import (
     AssemblyResult,
     BendDirection,
     BindExpressionResult,
+    BodyTransformResult,
     BomResult,
     BooleanOp,
     BoundingBoxResult,
@@ -31,6 +32,7 @@ from automaton_freecad.protocol import (
     CreateSketchResult,
     CreateThreadResult,
     DatumPlaneResult,
+    DeleteFeatureResult,
     DocumentSummary,
     DrawingBomTableResult,
     DrawingDimensionResult,
@@ -61,6 +63,7 @@ from automaton_freecad.protocol import (
     ListVariablesResult,
     MassPropertiesResult,
     NormalAxis,
+    RenameFeatureResult,
     RevolveAxis,
     RotationAxis,
     SaveDocumentResult,
@@ -68,7 +71,10 @@ from automaton_freecad.protocol import (
     ShellJoinType,
     SketchShape,
     SketchSummary,
+    SplitBodyResult,
+    SplitKeepMode,
     StatusResult,
+    SuppressFeatureResult,
     SweepMode,
     ThreadFilter,
     ThreadSpecResult,
@@ -1302,6 +1308,153 @@ def create_server(bridge: FreeCADBridge | None = None) -> MCPServer:
             },
         )
         return BindExpressionResult.model_validate(data)
+
+    @mcp.tool()
+    def cad_delete_feature(
+        feature_name: str,
+        body_name: str | None = None,
+        delete_profile_sketch: bool = False,
+        document_name: str | None = None,
+    ) -> DeleteFeatureResult:
+        """Delete a PartDesign feature, rewiring downstream BaseFeature links and Body.Tip.
+
+        Rolls back automatically if removing the feature breaks downstream dependent features
+        (such as fillets referencing its edges). Protected origin objects cannot be deleted.
+        """
+        data = _active_bridge().call(
+            "delete_feature",
+            {
+                "feature_name": feature_name,
+                "body_name": body_name,
+                "delete_profile_sketch": delete_profile_sketch,
+                "document_name": document_name,
+            },
+        )
+        return DeleteFeatureResult.model_validate(data)
+
+    @mcp.tool()
+    def cad_set_feature_suppressed(
+        feature_name: str,
+        suppressed: bool,
+        body_name: str | None = None,
+        document_name: str | None = None,
+    ) -> SuppressFeatureResult:
+        """Suppress or unsuppress a PartDesign feature and verify body state after recompute."""
+        data = _active_bridge().call(
+            "set_feature_suppressed",
+            {
+                "feature_name": feature_name,
+                "suppressed": suppressed,
+                "body_name": body_name,
+                "document_name": document_name,
+            },
+        )
+        return SuppressFeatureResult.model_validate(data)
+
+    @mcp.tool()
+    def cad_rename_feature(
+        feature_name: str,
+        new_label: str,
+        document_name: str | None = None,
+    ) -> RenameFeatureResult:
+        """Update an object's human-readable Label without breaking internal Name references."""
+        data = _active_bridge().call(
+            "rename_feature",
+            {
+                "feature_name": feature_name,
+                "new_label": new_label,
+                "document_name": document_name,
+            },
+        )
+        return RenameFeatureResult.model_validate(data)
+
+    @mcp.tool()
+    def cad_scale_body(
+        scale_x: float,
+        scale_y: float | None = None,
+        scale_z: float | None = None,
+        center_mm: list[float] | None = None,
+        body_name: str | None = None,
+        new_body_name: str | None = None,
+        document_name: str | None = None,
+    ) -> BodyTransformResult:
+        """Create a new PartDesign::Body scaled uniformly or non-uniformly about center_mm.
+
+        Omit both ``scale_y`` and ``scale_z`` for uniform scaling (exact analytical surfaces).
+        Non-uniform scaling converts curved analytical surfaces to B-splines, which may report
+        ``BOPAlgo GeomAbs_C0`` warnings under strict ``cad_check_geometry(run_bop_check=True)``.
+        """
+        data = _active_bridge().call(
+            "scale_body",
+            {
+                "scale_x": scale_x,
+                "scale_y": scale_y,
+                "scale_z": scale_z,
+                "center_mm": center_mm,
+                "body_name": body_name,
+                "new_body_name": new_body_name,
+                "document_name": document_name,
+            },
+        )
+        return BodyTransformResult.model_validate(data)
+
+    @mcp.tool()
+    def cad_mirror_body(
+        plane: str = "RightYZ",
+        offset_mm: float = 0.0,
+        plane_origin_mm: list[float] | None = None,
+        plane_normal: list[float] | None = None,
+        body_name: str | None = None,
+        new_body_name: str | None = None,
+        document_name: str | None = None,
+    ) -> BodyTransformResult:
+        """Mirror a PartDesign::Body across a standard, datum, or custom plane into a new body."""
+        data = _active_bridge().call(
+            "mirror_body",
+            {
+                "plane": plane,
+                "offset_mm": offset_mm,
+                "plane_origin_mm": plane_origin_mm,
+                "plane_normal": plane_normal,
+                "body_name": body_name,
+                "new_body_name": new_body_name,
+                "document_name": document_name,
+            },
+        )
+        return BodyTransformResult.model_validate(data)
+
+    @mcp.tool()
+    def cad_split_body(
+        plane: str = "RightYZ",
+        offset_mm: float = 0.0,
+        plane_origin_mm: list[float] | None = None,
+        plane_normal: list[float] | None = None,
+        keep: SplitKeepMode = "both",
+        body_name: str | None = None,
+        positive_body_name: str | None = None,
+        negative_body_name: str | None = None,
+        document_name: str | None = None,
+    ) -> SplitBodyResult:
+        """Split a PartDesign::Body across a plane into valid positive/negative PartDesign bodies.
+
+        Supports standard planes (TopXY/FrontXZ/RightYZ), datum planes, or custom plane_normal
+        (+ optional plane_origin_mm). Multi-solid halves automatically enable AllowCompound.
+        """
+        data = _active_bridge().call(
+            "split_body",
+            {
+                "plane": plane,
+                "offset_mm": offset_mm,
+                "plane_origin_mm": plane_origin_mm,
+                "plane_normal": plane_normal,
+                "keep": keep,
+                "body_name": body_name,
+                "positive_body_name": positive_body_name,
+                "negative_body_name": negative_body_name,
+                "document_name": document_name,
+            },
+        )
+        return SplitBodyResult.model_validate(data)
 
     return mcp
 

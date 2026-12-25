@@ -43,7 +43,22 @@ def handle_list_features(params: dict[str, Any]) -> list[dict[str, Any]]:
             tip_name = str(tip.Name) if tip is not None else ""
             objects = list(getattr(bodies[0], "Group", ()))
         else:
-            objects = list(doc.Objects)
+            # Exclude internal Part::Feature helpers used solely as PartDesign::Body.BaseFeature.
+            objects = []
+            for obj in doc.Objects:
+                if getattr(obj, "TypeId", "") == "Part::Feature":
+                    in_list = list(getattr(obj, "InList", ()))
+                    has_body_base = any(
+                        getattr(o, "TypeId", "") == "PartDesign::Body"
+                        and getattr(o, "BaseFeature", None) is obj
+                        for o in in_list
+                    )
+                    if has_body_base and all(
+                        getattr(o, "TypeId", "") in ("PartDesign::Body", "PartDesign::FeatureBase")
+                        for o in in_list
+                    ):
+                        continue
+                objects.append(obj)
 
     results: list[dict[str, Any]] = []
     for obj in objects:
@@ -62,6 +77,7 @@ def handle_list_features(params: dict[str, Any]) -> list[dict[str, Any]]:
                 "state": [str(s) for s in getattr(obj, "State", ())],
                 "is_tip": str(obj.Name) == tip_name and bool(tip_name),
                 "has_valid_shape": has_valid,
+                "suppressed": bool(getattr(obj, "Suppressed", False)),
             }
         )
     return results

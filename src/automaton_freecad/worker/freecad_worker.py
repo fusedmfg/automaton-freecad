@@ -48,6 +48,14 @@ from inspection import (  # noqa: E402
     handle_query_faces,
 )
 from interchange import handle_export_model  # noqa: E402
+from lifecycle import (  # noqa: E402
+    handle_delete_feature,
+    handle_mirror_body,
+    handle_rename_feature,
+    handle_scale_body,
+    handle_set_feature_suppressed,
+    handle_split_body,
+)
 from sheetmetal import (  # noqa: E402
     handle_export_flat_pattern_dxf,
     handle_sheet_metal_base_wall,
@@ -182,6 +190,12 @@ HANDLERS = {
     "set_variable": handle_set_variable,
     "list_variables": handle_list_variables,
     "bind_expression": handle_bind_expression,
+    "delete_feature": handle_delete_feature,
+    "set_feature_suppressed": handle_set_feature_suppressed,
+    "rename_feature": handle_rename_feature,
+    "scale_body": handle_scale_body,
+    "mirror_body": handle_mirror_body,
+    "split_body": handle_split_body,
 }
 
 

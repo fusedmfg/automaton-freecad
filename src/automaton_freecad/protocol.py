@@ -61,6 +61,8 @@ SketchShapeKind = Literal[
 ]
 VariableType = Literal["length", "distance", "angle", "float", "integer", "string", "bool"]
 VariableValue = StrictBool | StrictInt | StrictFloat | StrictStr
+SplitKeepMode = Literal["both", "positive", "negative"]
+BodyTransformOp = Literal["scale", "mirror"]
 
 
 class BridgeError(RuntimeError):
@@ -663,6 +665,7 @@ class FeatureSummary(BaseModel):
     state: list[str]
     is_tip: bool
     has_valid_shape: bool
+    suppressed: bool = False
 
 
 class FaceInfo(BaseModel):
@@ -824,3 +827,66 @@ class BindExpressionResult(BaseModel):
     evaluated_value: VariableValue | None = None
     unit: str | None = None
     affected_bodies: list[BodyStateSummary] = Field(default_factory=list)
+
+
+class DeleteFeatureResult(BaseModel):
+    """Result payload returned by ``cad_delete_feature``."""
+
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+
+    document_name: str
+    body_name: str
+    deleted_features: list[str]
+    new_tip: str | None
+    body_state: BodyStateSummary | None
+
+
+class SuppressFeatureResult(BaseModel):
+    """Result payload returned by ``cad_set_feature_suppressed``."""
+
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+
+    document_name: str
+    body_name: str
+    feature_name: str
+    suppressed: bool
+    body_state: BodyStateSummary
+
+
+class RenameFeatureResult(BaseModel):
+    """Result payload returned by ``cad_rename_feature``."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    document_name: str
+    body_name: str | None
+    name: str
+    old_label: str
+    new_label: str
+    type_id: str
+
+
+class BodyTransformResult(BaseModel):
+    """Result payload returned by ``cad_scale_body`` and ``cad_mirror_body``."""
+
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+
+    document_name: str
+    source_body_name: str
+    body_name: str
+    operation: BodyTransformOp
+    body_state: BodyStateSummary
+
+
+class SplitBodyResult(BaseModel):
+    """Result payload returned by ``cad_split_body``."""
+
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+
+    document_name: str
+    source_body_name: str
+    keep: SplitKeepMode
+    plane_origin_mm: list[float]
+    plane_normal: list[float]
+    original_volume_mm3: float
+    created_bodies: list[BodyStateSummary]
