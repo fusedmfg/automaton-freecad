@@ -1,9 +1,15 @@
+<p align="center">
+  <img src="docs/showcase/social-preview.jpg" alt="Automaton-FreeCAD — AI Engineering Co-Pilot for FreeCAD 1.x / 26.x" width="100%" />
+</p>
+
 # Automaton-FreeCAD
 
 > **Parametric engineering tools for your AI agent.**  
 > Typed CAD operations for **FreeCAD 1.x / 26.x**, built-in ISO/ANSI standards, and closed-loop OpenCASCADE verification — zero hallucinated Python scripts.
 
 [![CI](https://github.com/fusedmfg/automaton-freecad/actions/workflows/ci.yml/badge.svg)](https://github.com/fusedmfg/automaton-freecad/actions/workflows/ci.yml)
+[![Latest Release](https://img.shields.io/github/v/release/fusedmfg/automaton-freecad?include_prereleases&label=Release)](https://github.com/fusedmfg/automaton-freecad/releases)
+[![PyPI](https://img.shields.io/pypi/v/automaton-freecad?include_prereleases&label=PyPI)](https://pypi.org/project/automaton-freecad/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-3776AB.svg)](pyproject.toml)
 [![MCP Tools: 54](https://img.shields.io/badge/MCP%20Tools-54-0ea5e9.svg)](#current-tool-surface-54-mcp-tools)
