@@ -57,6 +57,8 @@ from automaton_freecad.protocol import (
     GeometryCheckResult,
     GroundResult,
     HoleCutType,
+    ImportFormat,
+    ImportModelResult,
     InterferenceCheckResult,
     JointResult,
     JointType,
@@ -1455,6 +1457,38 @@ def create_server(bridge: FreeCADBridge | None = None) -> MCPServer:
             },
         )
         return SplitBodyResult.model_validate(data)
+
+    @mcp.tool()
+    def cad_import_model(
+        file_path: str,
+        format: ImportFormat | None = None,
+        object_name: str | None = None,
+        as_body: bool | None = None,
+        convert_mesh_to_solid: bool = False,
+        mesh_tolerance_mm: float = 0.1,
+        document_name: str | None = None,
+    ) -> ImportModelResult:
+        """Import a STEP, BREP, STL, or 3MF file into the active/named FreeCAD document.
+
+        Enforces an explicit extension allowlist, rejects empty/corrupt files, validates
+        B-rep or mesh topology, and reports world bounding-box and volume metrics.
+        STEP/BREP solids wrap into a PartDesign::Body by default (pass ``as_body=False``
+        for surface/shell imports). Watertight STL/3MF meshes can optionally be converted
+        to a solid with ``convert_mesh_to_solid=True``.
+        """
+        data = _active_bridge().call(
+            "import_model",
+            {
+                "file_path": file_path,
+                "format": format,
+                "object_name": object_name,
+                "as_body": as_body,
+                "convert_mesh_to_solid": convert_mesh_to_solid,
+                "mesh_tolerance_mm": mesh_tolerance_mm,
+                "document_name": document_name,
+            },
+        )
+        return ImportModelResult.model_validate(data)
 
     return mcp
 

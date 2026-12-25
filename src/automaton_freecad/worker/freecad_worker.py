@@ -47,7 +47,7 @@ from inspection import (  # noqa: E402
     handle_query_edges,
     handle_query_faces,
 )
-from interchange import handle_export_model  # noqa: E402
+from interchange import handle_export_model, handle_import_model  # noqa: E402
 from lifecycle import (  # noqa: E402
     handle_delete_feature,
     handle_mirror_body,
@@ -179,6 +179,7 @@ HANDLERS = {
     "add_bom_table": handle_add_bom_table,
     "export_drawing": handle_export_drawing,
     "export_model": handle_export_model,
+    "import_model": handle_import_model,
     "capture_viewport": handle_capture_viewport,
     "list_features": handle_list_features,
     "query_faces": handle_query_faces,
