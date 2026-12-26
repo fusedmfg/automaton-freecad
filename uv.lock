@@ -110,7 +110,7 @@ wheels = [
 
 [[package]]
 name = "automaton-freecad"
-version = "0.1.0b1"
+version = "0.1.0"
 source = { editable = "." }
 dependencies = [
     { name = "mcp" },

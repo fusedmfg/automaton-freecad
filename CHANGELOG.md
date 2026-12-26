@@ -4,9 +4,18 @@ All notable changes to **Automaton-FreeCAD** will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
-with PEP 440 pre-release tags (`0.1.0b1`).
+and PEP 440 versioning.
 
 ## [Unreleased]
+
+## [0.1.0] - 2026-12-25
+
+### Added
+- **Phase 5 — Dual-Version FreeCAD 1.0.2 / 26.3 CI Matrix, TechDraw Advanced & Sheet Metal II (65 → 76 MCP tools):**
+  - **Multi-Version FreeCAD CI Matrix & 1.0.x Compatibility (`#22`, PR `#33`):** Extended `.github/workflows/ci.yml` to run the live headless suite and 18-model benchmark against both **FreeCAD 1.0.2 Stable** (Python 3.11) and **FreeCAD 26.3** (Python 3.13) with a `fail-fast: false` matrix and required gate job `Live Headless FreeCAD Tests (Ubuntu)`. Added assembly joint compatibility shims (`App::PropertyXLinkSubHidden` assembly-rooted refs vs `App::PropertyXLinkSub` component-rooted refs, `Offset1/2` & `updateJCSPlacements` ordering, `Angle`→`Distance` degrees mapping, explicit `ValueError` rollback on unsupported `angle_deg`), `BaseFeature` helper filtering in `_assembly_components`, and `Hole` sketch `doc.recompute()` before `DepthType="ThroughAll"`.
+  - **TechDraw Advanced Views, GD&T & DXF R12 Parity (`#23`, PR `#34`):** Added 6 typed MCP tools (`65 → 71`): `cad_add_section_view`, `cad_add_detail_view`, `cad_add_drawing_center_mark`, `cad_add_drawing_center_line`, `cad_add_drawing_gdt` (all 14 ISO/ASME geometric characteristics, `Ø`, `MMC`/`LMC`/`RFS`, 1–3 unique datums, datum feature box), and `cad_add_drawing_surface_finish` (ISO 1302 symbols, roughness `Ra`/`Rz`/`Rmax`/`Rt`/`Rq`, lay symbols). Extracted pure-stdlib `worker/techdraw_geometry.py` scene IR with unified vector **PDF 1.4**, **SVG 1.1**, and **DXF R12 (`AC1009`)** exports (replacing `TechDraw.writeDXFPage`), exact `TechDraw.projectEx` axis basis probing, sheet-space scanline hatching, analytical quadratic detail clipping, atomic export writes, and `Part.Conic.Location` support.
+  - **Sheet Metal II & Optional `SheetMetalCmd` Parity (`#24`, PR `#35`):** Added 5 typed MCP tools (`71 → 76`): `cad_sheet_metal_cutout` (rectangular/circular/slot cutouts normal to `base`, flange/hem, or `jog` walls with capped overshoot and DXF `CUTOUTS` layer bulges), `cad_sheet_metal_jog` (double-bend offset with exact `H_min` guard and two bend lines), `cad_sheet_metal_bend_relief` (retroactive `rectangular`/`round`/`obround`/`tear` reliefs with 3D-to-2D DXF arc bulge parity), `cad_sheet_metal_multi_flange` (2–4 edges with shared-corner/overbend clearance), and `cad_sheet_metal_capabilities`. Added deterministic `_rebuild_sheet_metal_shape`, optional defaulted relief/inset/backend params on flange/hem/DXF export, and pure-stdlib `worker/sheetmetal_addon.py` adapter with strict `NaN`/multi-solid/stale-file/manifest-mix guards.
+  - **Documentation (`PR #36`):** Updated `README.md` for all 76 typed MCP tools and the FreeCAD 1.0.2 Stable + 26.3 CI matrix.
 
 ## [0.1.0b1] - 2026-12-25
 
