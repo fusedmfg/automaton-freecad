@@ -32,6 +32,8 @@ from automaton_freecad.protocol import (
     CreateGearResult,
     CreateSketchResult,
     CreateThreadResult,
+    CutoutShape,
+    CutoutTargetWall,
     DatumPlaneResult,
     DeleteFeatureResult,
     DetailViewResult,
@@ -73,12 +75,17 @@ from automaton_freecad.protocol import (
     MassPropertiesResult,
     MaterialCondition,
     NormalAxis,
+    ReliefCorners,
+    ReliefKind,
+    ReliefType,
     RenameFeatureResult,
     RevolveAxis,
     RotationAxis,
     SaveDocumentResult,
     SectionPlaneName,
     SectionViewResult,
+    SheetMetalBackend,
+    SheetMetalCapabilitiesResult,
     SheetMetalResult,
     ShellJoinType,
     SketchShape,
@@ -928,6 +935,12 @@ def create_server(bridge: FreeCADBridge | None = None) -> MCPServer:
         bend_angle_deg: float = 90.0,
         bend_radius_mm: float | None = None,
         direction: BendDirection = "+Z",
+        start_inset_mm: float = 0.0,
+        end_inset_mm: float = 0.0,
+        relief_type: ReliefType = "none",
+        relief_width_mm: float | None = None,
+        relief_depth_mm: float | None = None,
+        backend: SheetMetalBackend = "auto",
         body_name: str | None = None,
         document_name: str | None = None,
     ) -> SheetMetalResult:
@@ -940,6 +953,12 @@ def create_server(bridge: FreeCADBridge | None = None) -> MCPServer:
                 "bend_angle_deg": bend_angle_deg,
                 "bend_radius_mm": bend_radius_mm,
                 "direction": direction,
+                "start_inset_mm": start_inset_mm,
+                "end_inset_mm": end_inset_mm,
+                "relief_type": relief_type,
+                "relief_width_mm": relief_width_mm,
+                "relief_depth_mm": relief_depth_mm,
+                "backend": backend,
                 "body_name": body_name,
                 "document_name": document_name,
             },
@@ -952,6 +971,12 @@ def create_server(bridge: FreeCADBridge | None = None) -> MCPServer:
         hem_length_mm: float,
         bend_radius_mm: float | None = None,
         direction: BendDirection = "+Z",
+        start_inset_mm: float = 0.0,
+        end_inset_mm: float = 0.0,
+        relief_type: ReliefType = "none",
+        relief_width_mm: float | None = None,
+        relief_depth_mm: float | None = None,
+        backend: SheetMetalBackend = "auto",
         body_name: str | None = None,
         document_name: str | None = None,
     ) -> SheetMetalResult:
@@ -963,6 +988,12 @@ def create_server(bridge: FreeCADBridge | None = None) -> MCPServer:
                 "hem_length_mm": hem_length_mm,
                 "bend_radius_mm": bend_radius_mm,
                 "direction": direction,
+                "start_inset_mm": start_inset_mm,
+                "end_inset_mm": end_inset_mm,
+                "relief_type": relief_type,
+                "relief_width_mm": relief_width_mm,
+                "relief_depth_mm": relief_depth_mm,
+                "backend": backend,
                 "body_name": body_name,
                 "document_name": document_name,
             },
@@ -970,8 +1001,147 @@ def create_server(bridge: FreeCADBridge | None = None) -> MCPServer:
         return SheetMetalResult.model_validate(data)
 
     @mcp.tool()
+    def cad_sheet_metal_cutout(
+        shape: CutoutShape,
+        center_u_mm: float,
+        center_v_mm: float,
+        target_wall: CutoutTargetWall = "base",
+        width_mm: float | None = None,
+        height_mm: float | None = None,
+        diameter_mm: float | None = None,
+        slot_length_mm: float | None = None,
+        slot_width_mm: float | None = None,
+        corner_radius_mm: float = 0.0,
+        angle_deg: float = 0.0,
+        body_name: str | None = None,
+        document_name: str | None = None,
+    ) -> SheetMetalResult:
+        """Cut a normal rectangle, circle, or slot hole through a sheet-metal wall."""
+        data = _active_bridge().call(
+            "sheet_metal_cutout",
+            {
+                "shape": shape,
+                "center_u_mm": center_u_mm,
+                "center_v_mm": center_v_mm,
+                "target_wall": target_wall,
+                "width_mm": width_mm,
+                "height_mm": height_mm,
+                "diameter_mm": diameter_mm,
+                "slot_length_mm": slot_length_mm,
+                "slot_width_mm": slot_width_mm,
+                "corner_radius_mm": corner_radius_mm,
+                "angle_deg": angle_deg,
+                "body_name": body_name,
+                "document_name": document_name,
+            },
+        )
+        return SheetMetalResult.model_validate(data)
+
+    @mcp.tool()
+    def cad_sheet_metal_jog(
+        edge_side: EdgeSide,
+        jog_height_mm: float,
+        jog_length_mm: float,
+        bend_angle_deg: float = 90.0,
+        bend_radius_mm: float | None = None,
+        direction: BendDirection = "+Z",
+        start_inset_mm: float = 0.0,
+        end_inset_mm: float = 0.0,
+        relief_type: ReliefType = "none",
+        relief_width_mm: float | None = None,
+        relief_depth_mm: float | None = None,
+        body_name: str | None = None,
+        document_name: str | None = None,
+    ) -> SheetMetalResult:
+        """Add a double-bend Z-offset jog along +X, -X, +Y, or -Y edge."""
+        data = _active_bridge().call(
+            "sheet_metal_jog",
+            {
+                "edge_side": edge_side,
+                "jog_height_mm": jog_height_mm,
+                "jog_length_mm": jog_length_mm,
+                "bend_angle_deg": bend_angle_deg,
+                "bend_radius_mm": bend_radius_mm,
+                "direction": direction,
+                "start_inset_mm": start_inset_mm,
+                "end_inset_mm": end_inset_mm,
+                "relief_type": relief_type,
+                "relief_width_mm": relief_width_mm,
+                "relief_depth_mm": relief_depth_mm,
+                "body_name": body_name,
+                "document_name": document_name,
+            },
+        )
+        return SheetMetalResult.model_validate(data)
+
+    @mcp.tool()
+    def cad_sheet_metal_bend_relief(
+        relief_type: ReliefKind,
+        edge_side: EdgeSide | None = None,
+        relief_width_mm: float | None = None,
+        relief_depth_mm: float | None = None,
+        corners: ReliefCorners = "both",
+        body_name: str | None = None,
+        document_name: str | None = None,
+    ) -> SheetMetalResult:
+        """Apply rectangular, round, obround, or tear bend/corner reliefs to existing bends."""
+        data = _active_bridge().call(
+            "sheet_metal_bend_relief",
+            {
+                "relief_type": relief_type,
+                "edge_side": edge_side,
+                "relief_width_mm": relief_width_mm,
+                "relief_depth_mm": relief_depth_mm,
+                "corners": corners,
+                "body_name": body_name,
+                "document_name": document_name,
+            },
+        )
+        return SheetMetalResult.model_validate(data)
+
+    @mcp.tool()
+    def cad_sheet_metal_multi_flange(
+        edge_sides: list[EdgeSide],
+        flange_length_mm: float,
+        bend_angle_deg: float = 90.0,
+        bend_radius_mm: float | None = None,
+        direction: BendDirection = "+Z",
+        corner_gap_mm: float | None = None,
+        relief_type: ReliefType = "none",
+        relief_width_mm: float | None = None,
+        relief_depth_mm: float | None = None,
+        body_name: str | None = None,
+        document_name: str | None = None,
+    ) -> SheetMetalResult:
+        """Add synchronized bent flanges on 2 to 4 unique edges with shared-corner clearance."""
+        data = _active_bridge().call(
+            "sheet_metal_multi_flange",
+            {
+                "edge_sides": edge_sides,
+                "flange_length_mm": flange_length_mm,
+                "bend_angle_deg": bend_angle_deg,
+                "bend_radius_mm": bend_radius_mm,
+                "direction": direction,
+                "corner_gap_mm": corner_gap_mm,
+                "relief_type": relief_type,
+                "relief_width_mm": relief_width_mm,
+                "relief_depth_mm": relief_depth_mm,
+                "body_name": body_name,
+                "document_name": document_name,
+            },
+        )
+        return SheetMetalResult.model_validate(data)
+
+    @mcp.tool()
+    def cad_sheet_metal_capabilities() -> SheetMetalCapabilitiesResult:
+        """Report native and optional FreeCAD SheetMetal addon (SheetMetalCmd) capabilities."""
+        data = _active_bridge().call("sheet_metal_capabilities", {})
+        return SheetMetalCapabilitiesResult.model_validate(data)
+
+    @mcp.tool()
     def cad_export_flat_pattern_dxf(
         output_path: str,
+        backend: SheetMetalBackend = "auto",
         body_name: str | None = None,
         document_name: str | None = None,
     ) -> FlatPatternDxfResult:
@@ -980,6 +1150,7 @@ def create_server(bridge: FreeCADBridge | None = None) -> MCPServer:
             "export_flat_pattern_dxf",
             {
                 "output_path": output_path,
+                "backend": backend,
                 "body_name": body_name,
                 "document_name": document_name,
             },

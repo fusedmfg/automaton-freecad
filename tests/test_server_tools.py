@@ -1,4 +1,4 @@
-"""Unit tests verifying MCPServer registration and mock-bridge tool invocations (71 tools)."""
+"""Unit tests verifying MCPServer registration and mock-bridge tool invocations (76 tools)."""
 
 from __future__ import annotations
 
@@ -48,6 +48,11 @@ EXPECTED_TOOLS = {
     "cad_sheet_metal_base_wall",
     "cad_sheet_metal_flange",
     "cad_sheet_metal_hem",
+    "cad_sheet_metal_cutout",
+    "cad_sheet_metal_jog",
+    "cad_sheet_metal_bend_relief",
+    "cad_sheet_metal_multi_flange",
+    "cad_sheet_metal_capabilities",
     "cad_export_flat_pattern_dxf",
     "cad_new_drawing",
     "cad_add_drawing_views",
@@ -347,6 +352,91 @@ class _RecordingBridge:
                 "y_mm": payload["y_mm"],
                 "surface_finish_count": 1,
             }
+        if method in (
+            "sheet_metal_flange",
+            "sheet_metal_hem",
+            "sheet_metal_cutout",
+            "sheet_metal_jog",
+            "sheet_metal_bend_relief",
+            "sheet_metal_multi_flange",
+        ):
+            op_map = {
+                "sheet_metal_flange": "flange",
+                "sheet_metal_hem": "hem",
+                "sheet_metal_cutout": "cutout",
+                "sheet_metal_jog": "jog",
+                "sheet_metal_bend_relief": "bend_relief",
+                "sheet_metal_multi_flange": "multi_flange",
+            }
+            return {
+                "document_name": "Doc",
+                "body_name": "SheetBody",
+                "operation": op_map[method],
+                "bend_allowance_mm": 4.4,
+                "bend_count": 2,
+                "cutout_count": 1 if method == "sheet_metal_cutout" else 0,
+                "relief_count": 2 if method == "sheet_metal_bend_relief" else 0,
+                "backend_used": "native",
+                "verification": {
+                    "valid": True,
+                    "feature_name": "SheetBodyShape",
+                    "feature_state": ["Up-to-date"],
+                    "volume_mm3": 12000.0,
+                    "surface_area_mm2": 12640.0,
+                    "bounding_box_mm": {
+                        "x_min": 0.0,
+                        "y_min": 0.0,
+                        "z_min": 0.0,
+                        "x_max": 100.0,
+                        "y_max": 60.0,
+                        "z_max": 2.0,
+                    },
+                    "recompute_errors": [],
+                },
+            }
+        if method == "sheet_metal_capabilities":
+            return {
+                "addon_installed": False,
+                "addon_version": None,
+                "available_modules": [],
+                "supported_addon_operations": [],
+                "native_operations": [
+                    "base_wall",
+                    "flange",
+                    "hem",
+                    "cutout",
+                    "jog",
+                    "bend_relief",
+                    "multi_flange",
+                    "export_flat_pattern_dxf",
+                ],
+                "default_backend": "native",
+            }
+        if method == "export_flat_pattern_dxf":
+            return {
+                "document_name": "Doc",
+                "body_name": "SheetBody",
+                "output_path": payload["output_path"],
+                "size_bytes": 1024,
+                "flat_length_mm": 120.0,
+                "flat_width_mm": 60.0,
+                "bend_count": 1,
+                "cutout_count": 0,
+                "relief_count": 0,
+                "backend_used": "native",
+                "bend_lines": [
+                    {
+                        "edge_side": "+X",
+                        "x1": 102.2,
+                        "y1": 0.0,
+                        "x2": 102.2,
+                        "y2": 60.0,
+                        "bend_direction": "UP",
+                        "bend_angle_deg": 90.0,
+                    }
+                ],
+>>>>>>> dafb74b (feat(sheetmetal): add cutouts, jogs, reliefs, multi-flange, and SheetMetalCmd parity (#24))
+            }
         raise AssertionError(f"Unexpected RPC method: {method}")
 
 
@@ -355,7 +445,7 @@ def test_create_server_registers_all_expected_tools() -> None:
     tools = asyncio.run(server.list_tools())
     registered = {t.name for t in tools}
     assert registered == EXPECTED_TOOLS
-    assert len(registered) == 71
+    assert len(registered) == 76
 
 
 def test_server_forwards_extrude_box_and_runs_pure_python_calculators() -> None:
@@ -646,3 +736,97 @@ def test_server_forwards_phase5_techdraw_tools() -> None:
         "add_drawing_gdt",
         "add_drawing_surface_finish",
     ]
+
+
+def test_server_forwards_phase5_sheetmetal_tools() -> None:
+    bridge = _RecordingBridge()
+    server = create_server(bridge=bridge)  # type: ignore[arg-type]
+
+    flange_call = asyncio.run(
+        server.call_tool(
+            "cad_sheet_metal_flange",
+            {
+                "edge_side": "+X",
+                "flange_length_mm": 20.0,
+                "start_inset_mm": 5.0,
+                "end_inset_mm": 5.0,
+                "relief_type": "round",
+                "backend": "native",
+            },
+        )
+    )
+    assert not flange_call.is_error
+    assert bridge.calls[0][0] == "sheet_metal_flange"
+    assert bridge.calls[0][1]["start_inset_mm"] == 5.0
+    assert bridge.calls[0][1]["relief_type"] == "round"
+    assert bridge.calls[0][1]["backend"] == "native"
+
+    cut_call = asyncio.run(
+        server.call_tool(
+            "cad_sheet_metal_cutout",
+            {
+                "shape": "circle",
+                "center_u_mm": 50.0,
+                "center_v_mm": 30.0,
+                "diameter_mm": 10.0,
+            },
+        )
+    )
+    assert not cut_call.is_error
+    assert cut_call.structured_content is not None
+    assert cut_call.structured_content["cutout_count"] == 1
+    assert bridge.calls[1][0] == "sheet_metal_cutout"
+
+    jog_call = asyncio.run(
+        server.call_tool(
+            "cad_sheet_metal_jog",
+            {
+                "edge_side": "-X",
+                "jog_height_mm": 10.0,
+                "jog_length_mm": 15.0,
+                "bend_angle_deg": 90.0,
+            },
+        )
+    )
+    assert not jog_call.is_error
+    assert bridge.calls[2][0] == "sheet_metal_jog"
+
+    rel_call = asyncio.run(
+        server.call_tool(
+            "cad_sheet_metal_bend_relief",
+            {"relief_type": "obround", "corners": "both"},
+        )
+    )
+    assert not rel_call.is_error
+    assert rel_call.structured_content is not None
+    assert rel_call.structured_content["relief_count"] == 2
+    assert bridge.calls[3][0] == "sheet_metal_bend_relief"
+
+    multi_call = asyncio.run(
+        server.call_tool(
+            "cad_sheet_metal_multi_flange",
+            {
+                "edge_sides": ["+X", "+Y"],
+                "flange_length_mm": 20.0,
+                "corner_gap_mm": 1.0,
+            },
+        )
+    )
+    assert not multi_call.is_error
+    assert bridge.calls[4][0] == "sheet_metal_multi_flange"
+
+    cap_call = asyncio.run(server.call_tool("cad_sheet_metal_capabilities", {}))
+    assert not cap_call.is_error
+    assert cap_call.structured_content is not None
+    assert cap_call.structured_content["default_backend"] == "native"
+    assert bridge.calls[5] == ("sheet_metal_capabilities", {})
+
+    dxf_call = asyncio.run(
+        server.call_tool(
+            "cad_export_flat_pattern_dxf",
+            {"output_path": "flat.dxf", "backend": "auto"},
+        )
+    )
+    assert not dxf_call.is_error
+    assert bridge.calls[6][0] == "export_flat_pattern_dxf"
+    assert bridge.calls[6][1]["backend"] == "auto"

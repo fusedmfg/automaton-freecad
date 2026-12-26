@@ -43,6 +43,32 @@ JointType = Literal[
 ]
 EdgeSide = Literal["+X", "-X", "+Y", "-Y"]
 BendDirection = Literal["+Z", "-Z"]
+SheetMetalOperation = Literal[
+    "base_wall",
+    "flange",
+    "hem",
+    "cutout",
+    "jog",
+    "bend_relief",
+    "multi_flange",
+]
+ReliefType = Literal["none", "rectangular", "round", "obround", "tear"]
+ReliefKind = Literal["rectangular", "round", "obround", "tear"]
+ReliefCorners = Literal["both", "start", "end"]
+CutoutShape = Literal["rectangle", "circle", "slot"]
+CutoutTargetWall = Literal[
+    "base",
+    "+X",
+    "-X",
+    "+Y",
+    "-Y",
+    "jog:+X",
+    "jog:-X",
+    "jog:+Y",
+    "jog:-Y",
+]
+SheetMetalBackend = Literal["auto", "native", "sheetmetal_addon"]
+SheetMetalBackendUsed = Literal["native", "sheetmetal_addon"]
 DrawingTemplateName = Literal[
     "A4_Landscape",
     "A3_Landscape",
@@ -555,15 +581,18 @@ class BomResult(BaseModel):
 
 
 class SheetMetalResult(BaseModel):
-    """Result payload returned by sheet-metal base wall, flange, and hem tools."""
+    """Result payload returned by sheet-metal feature operations."""
 
     model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
 
     document_name: str
     body_name: str
-    operation: Literal["base_wall", "flange", "hem"]
+    operation: SheetMetalOperation
     bend_allowance_mm: float
     bend_count: int
+    cutout_count: int = 0
+    relief_count: int = 0
+    backend_used: SheetMetalBackendUsed = "native"
     verification: KernelVerification
 
 
@@ -577,6 +606,8 @@ class BendLine(BaseModel):
     y1: float
     x2: float
     y2: float
+    bend_direction: Literal["UP", "DOWN"] = "UP"
+    bend_angle_deg: float | None = None
 
 
 class FlatPatternDxfResult(BaseModel):
@@ -591,7 +622,23 @@ class FlatPatternDxfResult(BaseModel):
     flat_length_mm: float
     flat_width_mm: float
     bend_count: int
+    cutout_count: int = 0
+    relief_count: int = 0
+    backend_used: SheetMetalBackendUsed = "native"
     bend_lines: list[BendLine]
+
+
+class SheetMetalCapabilitiesResult(BaseModel):
+    """Availability snapshot for native and optional SheetMetal addon backends."""
+
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+
+    addon_installed: bool
+    addon_version: str | None = None
+    available_modules: list[str] = Field(default_factory=list)
+    supported_addon_operations: list[str] = Field(default_factory=list)
+    native_operations: list[str] = Field(default_factory=list)
+    default_backend: SheetMetalBackendUsed = "native"
 
 
 class DrawingResult(BaseModel):

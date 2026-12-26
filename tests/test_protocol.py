@@ -6,6 +6,7 @@ import pytest
 from pydantic import ValidationError
 
 from automaton_freecad.protocol import (
+    BendLine,
     BindExpressionResult,
     BodyStateSummary,
     BodyTransformResult,
@@ -22,6 +23,7 @@ from automaton_freecad.protocol import (
     DrawingSurfaceFinishResult,
     ExportDrawingResult,
     FeatureSummary,
+    FlatPatternDxfResult,
     ImportModelResult,
     KernelVerification,
     ListVariablesResult,
@@ -29,6 +31,8 @@ from automaton_freecad.protocol import (
     RpcRequest,
     RpcResponse,
     SectionViewResult,
+    SheetMetalCapabilitiesResult,
+    SheetMetalResult,
     SketchShape,
     SplitBodyResult,
     SuppressFeatureResult,
@@ -488,3 +492,103 @@ def test_phase5_techdraw_result_contracts() -> None:
     )
     assert exp.hatch_line_count == 0
     assert exp.annotation_count == 0
+
+
+def test_sheet_metal_phase5_protocol_contracts() -> None:
+    kv = KernelVerification(valid=True, feature_name="Base", volume_mm3=1000.0)
+    # Legacy defaults remain backward-compatible
+    legacy_sm = SheetMetalResult(
+        document_name="Doc",
+        body_name="Chassis",
+        operation="flange",
+        bend_allowance_mm=4.0,
+        bend_count=1,
+        verification=kv,
+    )
+    assert legacy_sm.cutout_count == 0
+    assert legacy_sm.relief_count == 0
+    assert legacy_sm.backend_used == "native"
+
+    for op in ("base_wall", "flange", "hem", "cutout", "jog", "bend_relief", "multi_flange"):
+        sm = SheetMetalResult(
+            document_name="Doc",
+            body_name="Chassis",
+            operation=op,  # type: ignore[arg-type]
+            bend_allowance_mm=2.0,
+            bend_count=1,
+            cutout_count=2,
+            relief_count=1,
+            backend_used="sheetmetal_addon",
+            verification=kv,
+        )
+        assert SheetMetalResult.model_validate_json(sm.model_dump_json()) == sm
+
+    with pytest.raises(ValidationError):
+        SheetMetalResult.model_validate({**legacy_sm.model_dump(), "operation": "unknown"})
+    with pytest.raises(ValidationError):
+        SheetMetalResult.model_validate({**legacy_sm.model_dump(), "backend_used": "auto"})
+    with pytest.raises(ValidationError):
+        SheetMetalResult.model_validate(
+            {**legacy_sm.model_dump(), "bend_allowance_mm": float("nan")}
+        )
+    with pytest.raises(ValidationError):
+        SheetMetalResult.model_validate({**legacy_sm.model_dump(), "extra": 1})
+
+    bl = BendLine(edge_side="+X", x1=10.0, y1=0.0, x2=10.0, y2=50.0)
+    assert bl.bend_direction == "UP"
+    assert bl.bend_angle_deg is None
+    bl2 = BendLine(
+        edge_side="-X",
+        x1=-5.0,
+        y1=0.0,
+        x2=-5.0,
+        y2=50.0,
+        bend_direction="DOWN",
+        bend_angle_deg=45.0,
+    )
+    assert BendLine.model_validate_json(bl2.model_dump_json()) == bl2
+    with pytest.raises(ValidationError):
+        BendLine.model_validate({**bl.model_dump(), "bend_direction": "LEFT"})
+    with pytest.raises(ValidationError):
+        BendLine.model_validate({**bl.model_dump(), "x1": float("inf")})
+
+    dxf = FlatPatternDxfResult(
+        document_name="Doc",
+        body_name="Chassis",
+        output_path="/tmp/flat.dxf",
+        size_bytes=512,
+        flat_length_mm=120.0,
+        flat_width_mm=60.0,
+        bend_count=1,
+        bend_lines=[bl],
+    )
+    assert dxf.cutout_count == 0
+    assert dxf.relief_count == 0
+    assert dxf.backend_used == "native"
+    assert FlatPatternDxfResult.model_validate_json(dxf.model_dump_json()) == dxf
+    with pytest.raises(ValidationError):
+        FlatPatternDxfResult.model_validate({**dxf.model_dump(), "extra": True})
+
+    caps = SheetMetalCapabilitiesResult(
+        addon_installed=True,
+        addon_version="0.7.4",
+        available_modules=["SheetMetalCmd", "SheetMetalUnfolder"],
+        supported_addon_operations=["export_flat_pattern_dxf", "flange", "hem"],
+        native_operations=[
+            "base_wall",
+            "flange",
+            "hem",
+            "cutout",
+            "jog",
+            "bend_relief",
+            "multi_flange",
+        ],
+        default_backend="native",
+    )
+    assert SheetMetalCapabilitiesResult.model_validate_json(caps.model_dump_json()) == caps
+    with pytest.raises(ValidationError):
+        SheetMetalCapabilitiesResult.model_validate(
+            {**caps.model_dump(), "default_backend": "auto"}
+        )
+    with pytest.raises(ValidationError):
+        SheetMetalCapabilitiesResult.model_validate({**caps.model_dump(), "extra": 1})
