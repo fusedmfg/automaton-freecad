@@ -435,7 +435,6 @@ class _RecordingBridge:
                         "bend_angle_deg": 90.0,
                     }
                 ],
->>>>>>> dafb74b (feat(sheetmetal): add cutouts, jogs, reliefs, multi-flange, and SheetMetalCmd parity (#24))
             }
         raise AssertionError(f"Unexpected RPC method: {method}")
 
