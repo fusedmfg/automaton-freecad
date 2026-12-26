@@ -13,7 +13,7 @@
 [![Official MCP Registry](https://img.shields.io/badge/MCP%20Registry-Official-10b981.svg)](https://registry.modelcontextprotocol.io/v0/servers?search=io.github.fusedmfg/automaton-freecad)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-3776AB.svg)](pyproject.toml)
-[![MCP Tools: 65](https://img.shields.io/badge/MCP%20Tools-65-0ea5e9.svg)](#current-tool-surface-65-mcp-tools)
+[![MCP Tools: 76](https://img.shields.io/badge/MCP%20Tools-76-0ea5e9.svg)](#current-tool-surface-76-mcp-tools)
 [![18-Model Benchmark](https://img.shields.io/badge/Live%20Benchmark-18%2F18%20PASS-16a34a.svg)](docs/BENCHMARK.md)
 [![Changelog](https://img.shields.io/badge/What's%20New-CHANGELOG.md-f59e0b.svg)](CHANGELOG.md)
 
@@ -24,7 +24,7 @@ Most FreeCAD MCP integrations expose a thin `execute_code` bridge that asks the 
 - **Typed, Deterministic Parametric Tools:** Strict Pydantic v2 contracts over `Sketcher`, `PartDesign`, `Assembly`, `TechDraw`, and pure-OpenCASCADE `SheetMetal` (zero `execute_code`).
 - **Closed-Loop OpenCASCADE Verification:** Every mutating tool runs inside a document transaction, checks `obj.State`, B-rep validity (`shape.isValid()`), positive volume, bounding box, and non-empty export files, and rolls back automatically on failure.
 - **Zero-Config Headless Execution:** Communicates with a persistent `FreeCADCmd` worker over an authenticated loopback TCP socket (`127.0.0.1:0` + per-session 256-bit token) so host Python versions stay decoupled from FreeCAD's bundled Python runtime.
-- **18-Model Live CI Benchmark:** Every pull request builds and verifies 18 engineering models across 7 domains live on headless FreeCAD 26.3 on Linux ([docs/BENCHMARK.md](docs/BENCHMARK.md)).
+- **18-Model Live CI Benchmark (Dual-Version Matrix):** Every pull request builds and verifies 18 engineering models across 7 domains live on both headless **FreeCAD 1.0.2 Stable** (Python 3.11) and **FreeCAD 26.3** (Python 3.13) on Linux ([docs/BENCHMARK.md](docs/BENCHMARK.md)).
 
 ## Live Showcase (18/18 Models Verified Headless)
 
@@ -40,11 +40,11 @@ Rendered directly from OpenCASCADE B-rep tessellation via `cad_capture_viewport`
 
 | Dimension | Raw `execute_code` Bridges | Automaton-FreeCAD |
 | :--- | :--- | :--- |
-| **Contract & Validation** | Untyped Python strings generated per turn | 65 typed MCP tools with strict Pydantic v2 schemas |
+| **Contract & Validation** | Untyped Python strings generated per turn | 76 typed MCP tools with strict Pydantic v2 schemas |
 | **Silent FreeCAD 26.x No-Ops** | Transforms/joints can return `Up-to-date` without moving geometry | Explicit `BaseFeature`/`Tip` wiring, JCS offsets, and geometric delta verification |
 | **Failure Recovery** | Broken features linger in the document tree | Automatic document transaction rollback on invalid B-rep or failed recompute |
 | **Standards Math** | LLM guesses gear/thread tables | Built-in ISO 68-1/261, ASME B1.1, ISO 53/DIN 3960, AGMA 2001, DIN 6885 engines |
-| **CI Proof** | Rarely tested against live CAD | 18/18 engineering models built & checked live on Ubuntu FreeCAD 26.3 CI |
+| **CI Proof** | Rarely tested against live CAD | 18/18 engineering models built & checked live on Ubuntu FreeCAD 1.0.2 Stable & 26.3 CI |
 
 ## Quickstart
 
@@ -62,7 +62,7 @@ uvx automaton-freecad configure claude     # also: cursor, vscode, windsurf, cod
 
 For full per-client configuration (Claude Desktop/Code, Cursor, VS Code Copilot, Windsurf, OpenAI Codex/SDK, Google Gemini) and troubleshooting, see [docs/AI-CLIENT-SETUP.md](docs/AI-CLIENT-SETUP.md).
 
-## Current Tool Surface (65 MCP Tools)
+## Current Tool Surface (76 MCP Tools)
 
 | Category | Tools |
 | :--- | :--- |
@@ -73,8 +73,8 @@ For full per-client configuration (Claude Desktop/Code, Cursor, VS Code Copilot,
 | **Feature Lifecycle & Multi-Body** | `cad_delete_feature`, `cad_set_feature_suppressed`, `cad_rename_feature`, `cad_scale_body`, `cad_mirror_body`, `cad_split_body` |
 | **ISO/ANSI Standards Engines** | `cad_calculate_thread`, `cad_list_standard_threads`, `cad_create_thread` (physical 3D `SubtractiveHelix`), `cad_calculate_gear`, `cad_create_gear` (spur/helical involute + DIN 6885 keyway) |
 | **Native Assemblies** | `cad_new_assembly`, `cad_add_component`, `cad_set_component_transform`, `cad_ground_component`, `cad_add_joint`, `cad_list_components`, `cad_check_interference`, `cad_extract_bom` |
-| **Sheet Metal & Flat Pattern** | `cad_sheet_metal_base_wall`, `cad_sheet_metal_flange`, `cad_sheet_metal_hem`, `cad_export_flat_pattern_dxf` |
-| **TechDraw 2D Drawings** | `cad_new_drawing`, `cad_add_drawing_views`, `cad_add_drawing_dimension`, `cad_add_bom_table`, `cad_export_drawing` (vector PDF 1.4, SVG, DXF) |
+| **Sheet Metal & Flat Pattern** | `cad_sheet_metal_base_wall`, `cad_sheet_metal_flange`, `cad_sheet_metal_hem`, `cad_sheet_metal_cutout`, `cad_sheet_metal_jog`, `cad_sheet_metal_bend_relief`, `cad_sheet_metal_multi_flange`, `cad_sheet_metal_capabilities`, `cad_export_flat_pattern_dxf` (pure-OCCT + optional `SheetMetalCmd` parity hooks) |
+| **TechDraw 2D Drawings** | `cad_new_drawing`, `cad_add_drawing_views`, `cad_add_section_view`, `cad_add_detail_view`, `cad_add_drawing_center_mark`, `cad_add_drawing_center_line`, `cad_add_drawing_gdt`, `cad_add_drawing_surface_finish`, `cad_add_drawing_dimension`, `cad_add_bom_table`, `cad_export_drawing` (vector PDF 1.4, SVG, DXF R12) |
 | **Inspection & Verification** | `cad_list_features` (includes suppression state), `cad_query_faces`, `cad_query_edges`, `cad_get_mass_properties`, `cad_get_bounding_box`, `cad_check_geometry` |
 | **Interchange & Rendering** | `cad_export_model` (STEP, BREP, STL, 3MF), `cad_import_model` (STEP, BREP, STL, 3MF + optional watertight mesh-to-solid), `cad_capture_viewport` (headless shaded PNG) |
 
