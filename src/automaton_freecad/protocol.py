@@ -51,6 +51,32 @@ DrawingTemplateName = Literal[
 ]
 DrawingFormat = Literal["pdf", "svg", "dxf"]
 DrawingViewType = Literal["front", "back", "top", "bottom", "right", "left", "isometric"]
+SectionPlaneName = Literal["XY", "XZ", "YZ", "TopXY", "FrontXZ", "RightYZ"]
+CenterLineOrientation = Literal["horizontal", "vertical", "both"]
+GdtCharacteristic = Literal[
+    "flatness",
+    "straightness",
+    "circularity",
+    "cylindricity",
+    "profile_line",
+    "profile_surface",
+    "perpendicularity",
+    "angularity",
+    "parallelism",
+    "position",
+    "concentricity",
+    "symmetry",
+    "circular_runout",
+    "total_runout",
+]
+MaterialCondition = Literal["RFS", "MMC", "LMC"]
+SurfaceFinishType = Literal[
+    "basic",
+    "material_removal_required",
+    "material_removal_prohibited",
+]
+SurfaceRoughnessParam = Literal["Ra", "Rz", "Rmax", "Rt", "Rq"]
+SurfaceLaySymbol = Literal["=", "perp", "X", "M", "C", "R", "P"]
 SketchShapeKind = Literal[
     "rectangle",
     "circle",
@@ -631,7 +657,7 @@ class DrawingBomTableResult(BaseModel):
 class ExportDrawingResult(BaseModel):
     """Result payload returned by ``cad_export_drawing``."""
 
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
 
     document_name: str
     page_name: str
@@ -641,6 +667,128 @@ class ExportDrawingResult(BaseModel):
     view_count: int
     visible_edge_count: int
     hidden_edge_count: int
+    hatch_line_count: int = 0
+    annotation_count: int = 0
+
+
+class SectionViewResult(BaseModel):
+    """Result payload returned by ``cad_add_section_view``."""
+
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+
+    document_name: str
+    page_name: str
+    view_name: str
+    label: str
+    x_mm: float
+    y_mm: float
+    scale: float
+    plane_origin_mm: list[float]
+    view_normal: list[float]
+    parent_view_name: str | None = None
+    cut_face_count: int
+    hatch_line_count: int
+
+
+class DetailViewResult(BaseModel):
+    """Result payload returned by ``cad_add_detail_view``."""
+
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+
+    document_name: str
+    page_name: str
+    view_name: str
+    parent_view_name: str
+    label: str
+    x_mm: float
+    y_mm: float
+    scale: float
+    magnification: float
+    callout_center_sheet_mm: list[float]
+    callout_radius_mm: float
+    detail_radius_mm: float
+    clipped_segment_count: int
+
+
+class CenterMarkPlacement(BaseModel):
+    """Single placed center mark in sheet millimeter coordinates."""
+
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+
+    x_mm: float
+    y_mm: float
+    radius_mm: float
+
+
+class DrawingCenterMarkResult(BaseModel):
+    """Result payload returned by ``cad_add_drawing_center_mark``."""
+
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+
+    document_name: str
+    page_name: str
+    annotation_name: str
+    view_name: str | None = None
+    marks_added: list[CenterMarkPlacement]
+    total_center_marks: int
+
+
+class CenterLineSegment(BaseModel):
+    """Single dash-dot centerline segment in sheet millimeter coordinates."""
+
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+
+    start_mm: list[float]
+    end_mm: list[float]
+
+
+class DrawingCenterLineResult(BaseModel):
+    """Result payload returned by ``cad_add_drawing_center_line``."""
+
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+
+    document_name: str
+    page_name: str
+    annotation_name: str
+    view_name: str | None = None
+    lines_added: list[CenterLineSegment]
+    total_center_lines: int
+
+
+class DrawingGdtResult(BaseModel):
+    """Result payload returned by ``cad_add_drawing_gdt``."""
+
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+
+    document_name: str
+    page_name: str
+    annotation_name: str
+    characteristic: GdtCharacteristic
+    tolerance_mm: float
+    diameter_zone: bool
+    material_condition: MaterialCondition
+    datums: list[str]
+    datum_feature_label: str | None = None
+    x_mm: float
+    y_mm: float
+    gdt_count: int
+
+
+class DrawingSurfaceFinishResult(BaseModel):
+    """Result payload returned by ``cad_add_drawing_surface_finish``."""
+
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+
+    document_name: str
+    page_name: str
+    annotation_name: str
+    symbol_type: SurfaceFinishType
+    parameter: SurfaceRoughnessParam
+    value_um: float
+    upper_value_um: float | None = None
+    x_mm: float
+    y_mm: float
+    surface_finish_count: int
 
 
 class ExportModelResult(BaseModel):
