@@ -499,6 +499,11 @@ def handle_add_joint(params: dict[str, Any]) -> dict[str, Any]:
         else:
             j.Reference1 = (comp1, [""])
             j.Reference2 = (comp2, [""])
+
+        # Populate Placement1/2 before setting Distance/Angle so FreeCAD 1.0.2's
+        # JointObject.onChanged (preventParallel / solveIfAllowed) sees final JCS placements.
+        j.Proxy.updateJCSPlacements(j)
+
         if distance_mm != 0.0 and hasattr(j, "Distance"):
             j.Distance = distance_mm
         if angle_deg != 0.0:
@@ -506,8 +511,12 @@ def handle_add_joint(params: dict[str, Any]) -> dict[str, Any]:
                 j.Angle = angle_deg
             elif joint_type == "Angle" and hasattr(j, "Distance"):
                 j.Distance = angle_deg
+            else:
+                raise ValueError(
+                    f"angle_deg is not supported for joint_type '{joint_type}' on this "
+                    "FreeCAD version (joint has no Angle property)."
+                )
 
-        j.Proxy.updateJCSPlacements(j)
         doc.recompute()
         solve_rc = int(asm.solve())
         doc.recompute()

@@ -5,6 +5,8 @@ from __future__ import annotations
 import ast
 import importlib.util
 import math
+import re
+import sys
 import types
 from pathlib import Path
 from typing import Any
@@ -60,6 +62,7 @@ class _FakeProxy:
 
     def updateJCSPlacements(self, j: _RecordingJoint) -> None:
         assert j is self._joint
+        self._joint.writes.append(("updateJCSPlacements", None))
         object.__setattr__(self._joint, "update_jcs_called", True)
 
 
@@ -120,6 +123,8 @@ class _FakeDocument:
     def __init__(self, asm: _FakeAssembly) -> None:
         self.Name = "TestDoc"
         self.Objects = [asm]
+        self.aborted = False
+        self.committed = False
 
     def getObject(self, name: str) -> Any:
         return next((o for o in self.Objects if o.Name == name), None)
@@ -128,7 +133,10 @@ class _FakeDocument:
         pass
 
     def commitTransaction(self) -> None:
-        pass
+        self.committed = True
+
+    def abortTransaction(self) -> None:
+        self.aborted = True
 
     def recompute(self) -> None:
         pass
@@ -149,8 +157,11 @@ def _load_assembly_module(
 
     fake_part = types.ModuleType("Part")
 
+    def _abort(d: _FakeDocument) -> None:
+        d.abortTransaction()
+
     fake_common = types.ModuleType("common")
-    fake_common.abort_transaction_safely = lambda _doc: None  # type: ignore[attr-defined]
+    fake_common.abort_transaction_safely = _abort  # type: ignore[attr-defined]
     fake_common.bbox_to_dict = lambda _bb: {}  # type: ignore[attr-defined]
     fake_common.collect_state_errors = lambda _obj: []  # type: ignore[attr-defined]
     fake_common.ensure_undo_enabled = lambda _doc: None  # type: ignore[attr-defined]
@@ -161,10 +172,10 @@ def _load_assembly_module(
     fake_common.resolve_document = lambda _name=None: doc  # type: ignore[attr-defined]
     fake_common.vec_to_list = lambda v: [v.x, v.y, v.z]  # type: ignore[attr-defined]
 
-    monkeypatch.setitem(__import__("sys").modules, "FreeCAD", fake_freecad)
-    monkeypatch.setitem(__import__("sys").modules, "JointObject", fake_joint_obj)
-    monkeypatch.setitem(__import__("sys").modules, "Part", fake_part)
-    monkeypatch.setitem(__import__("sys").modules, "common", fake_common)
+    monkeypatch.setitem(sys.modules, "FreeCAD", fake_freecad)
+    monkeypatch.setitem(sys.modules, "JointObject", fake_joint_obj)
+    monkeypatch.setitem(sys.modules, "Part", fake_part)
+    monkeypatch.setitem(sys.modules, "common", fake_common)
 
     spec = importlib.util.spec_from_file_location(
         "_automaton_test_worker_assembly",
@@ -174,6 +185,17 @@ def _load_assembly_module(
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
+
+
+def _assert_jcs_write_order(order: list[str], *, final_prop: str | None = None) -> None:
+    assert order.index("Offset1") < order.index("Reference1")
+    assert order.index("Offset2") < order.index("Reference1")
+    assert order.index("Offset1") < order.index("Reference2")
+    assert order.index("Offset2") < order.index("Reference2")
+    assert order.index("Reference1") < order.index("updateJCSPlacements")
+    assert order.index("Reference2") < order.index("updateJCSPlacements")
+    if final_prop is not None:
+        assert order.index("updateJCSPlacements") < order.index(final_prop)
 
 
 def test_freecad_1_0_hidden_link_ref_order_and_angle_fallback(
@@ -198,12 +220,11 @@ def test_freecad_1_0_hidden_link_ref_order_and_angle_fallback(
     )
 
     assert res["solve_status"] == 0
+    assert doc.committed is True
+    assert doc.aborted is False
     joint = jgrp.Group[0]
     order = [name for name, _val in joint.writes]
-    assert order.index("Offset1") < order.index("Reference1")
-    assert order.index("Offset2") < order.index("Reference1")
-    assert order.index("Offset1") < order.index("Reference2")
-    assert order.index("Offset2") < order.index("Reference2")
+    _assert_jcs_write_order(order, final_prop="Distance")
     assert joint.Reference1 == (asm, ["Base.", "Base."])
     assert joint.Reference2 == (asm, ["Arm.", "Arm."])
     assert joint.Distance == pytest.approx(35.0)
@@ -233,10 +254,11 @@ def test_freecad_26_3_xlinksub_refs_and_angle_property(
     )
 
     assert res["solve_status"] == 0
+    assert doc.committed is True
+    assert doc.aborted is False
     joint = jgrp.Group[0]
     order = [name for name, _val in joint.writes]
-    assert order.index("Offset1") < order.index("Reference1")
-    assert order.index("Offset2") < order.index("Reference2")
+    _assert_jcs_write_order(order, final_prop="Angle")
     assert joint.Reference1 == (comp1, [""])
     assert joint.Reference2 == (comp2, [""])
     assert joint.Angle == pytest.approx(45.0)
@@ -245,7 +267,7 @@ def test_freecad_26_3_xlinksub_refs_and_angle_property(
     assert joint.update_jcs_called is True
 
 
-def test_non_angle_joint_does_not_overwrite_distance_without_angle_attr(
+def test_non_angle_joint_with_angle_deg_raises_and_rolls_back_without_angle_attr(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     comp1 = _FakeComponent("Base")
@@ -255,12 +277,42 @@ def test_non_angle_joint_does_not_overwrite_distance_without_angle_attr(
     doc = _FakeDocument(asm)
     mod = _load_assembly_module(monkeypatch, doc)
 
+    with pytest.raises(ValueError, match="angle_deg is not supported"):
+        mod.handle_add_joint(
+            {
+                "component1": "Base",
+                "component2": "Wheel",
+                "joint_type": "Revolute",
+                "angle_deg": 30.0,
+                "assembly_name": "Asm",
+                "document_name": "TestDoc",
+            }
+        )
+
+    assert doc.aborted is True
+    assert doc.committed is False
+    assert asm.solve_calls == 0
+    joint = jgrp.Group[0]
+    order = [name for name, _val in joint.writes]
+    _assert_jcs_write_order(order)
+    assert "Distance" not in order
+    assert joint.Distance == 0.0
+
+
+def test_distance_joint_sets_distance_freecad_1_0(monkeypatch: pytest.MonkeyPatch) -> None:
+    comp1 = _FakeComponent("Base")
+    comp2 = _FakeComponent("SliderBlock")
+    jgrp = _FakeJointGroup("App::PropertyXLinkSubHidden", has_angle=False)
+    asm = _FakeAssembly("Asm", comp1, comp2, jgrp)
+    doc = _FakeDocument(asm)
+    mod = _load_assembly_module(monkeypatch, doc)
+
     res = mod.handle_add_joint(
         {
             "component1": "Base",
-            "component2": "Wheel",
-            "joint_type": "Revolute",
-            "angle_deg": 30.0,
+            "component2": "SliderBlock",
+            "joint_type": "Distance",
+            "distance_mm": 18.25,
             "assembly_name": "Asm",
             "document_name": "TestDoc",
         }
@@ -269,11 +321,13 @@ def test_non_angle_joint_does_not_overwrite_distance_without_angle_attr(
     assert res["solve_status"] == 0
     joint = jgrp.Group[0]
     order = [name for name, _val in joint.writes]
-    assert "Distance" not in order
-    assert joint.Distance == 0.0
+    _assert_jcs_write_order(order, final_prop="Distance")
+    assert joint.Reference1 == (asm, ["Base.", "Base."])
+    assert joint.Reference2 == (asm, ["SliderBlock.", "SliderBlock."])
+    assert joint.Distance == pytest.approx(18.25)
 
 
-def test_distance_joint_sets_distance(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_distance_joint_sets_distance_freecad_26_3(monkeypatch: pytest.MonkeyPatch) -> None:
     comp1 = _FakeComponent("Base")
     comp2 = _FakeComponent("SliderBlock")
     jgrp = _FakeJointGroup("App::PropertyXLinkSub", has_angle=True)
@@ -294,6 +348,10 @@ def test_distance_joint_sets_distance(monkeypatch: pytest.MonkeyPatch) -> None:
 
     assert res["solve_status"] == 0
     joint = jgrp.Group[0]
+    order = [name for name, _val in joint.writes]
+    _assert_jcs_write_order(order, final_prop="Distance")
+    assert joint.Reference1 == (comp1, [""])
+    assert joint.Reference2 == (comp2, [""])
     assert joint.Distance == pytest.approx(12.5)
 
 
@@ -306,12 +364,42 @@ def test_worker_modules_parse_as_python_3_11() -> None:
         ast.parse(src, filename=str(py_file), feature_version=(3, 11))
 
 
+def _parse_workflow_jobs(text: str) -> dict[str, str]:
+    """Split a GitHub Actions workflow YAML file into raw blocks keyed by job ID."""
+    jobs: dict[str, list[str]] = {}
+    in_jobs = False
+    current_job: str | None = None
+    for line in text.splitlines():
+        if not in_jobs:
+            if line.strip() == "jobs:" and not line.startswith(" "):
+                in_jobs = True
+            continue
+        if line and not line.startswith((" ", "#")):
+            break
+        match = re.match(r"^  ([A-Za-z0-9_-]+):\s*$", line)
+        if match:
+            current_job = match.group(1)
+            jobs[current_job] = []
+            continue
+        if current_job is not None:
+            jobs[current_job].append(line)
+    return {job_id: "\n".join(lines) for job_id, lines in jobs.items()}
+
+
 def test_ci_workflow_matrix_and_gate_job() -> None:
     ci_path = ROOT / ".github" / "workflows" / "ci.yml"
     assert ci_path.is_file(), "Missing .github/workflows/ci.yml"
-    text = ci_path.read_text(encoding="utf-8")
+    jobs = _parse_workflow_jobs(ci_path.read_text(encoding="utf-8"))
+
+    assert set(jobs) >= {
+        "hygiene-guard",
+        "lint-typecheck-unit",
+        "live-freecad-matrix",
+        "live-freecad",
+    }
+
+    matrix_block = jobs["live-freecad-matrix"]
     for token in (
-        "live-freecad-matrix:",
         "fail-fast: false",
         'freecad_version: "1.0.2"',
         'appimage: "FreeCAD_1.0.2-conda-Linux-x86_64-py311.AppImage"',
@@ -319,20 +407,37 @@ def test_ci_workflow_matrix_and_gate_job() -> None:
         'freecad_version: "26.3"',
         'appimage: "FreeCAD_26.3-Linux-x86_64.AppImage"',
         'label: "FreeCAD 26.3"',
+        "key: freecad-linux-x86_64-${{ matrix.appimage }}",
+        "FREECAD_VERSION: ${{ matrix.freecad_version }}",
+        "FREECAD_APPIMAGE: ${{ matrix.appimage }}",
         (
             "https://github.com/FreeCAD/FreeCAD/releases/download/"
-            "${{ matrix.freecad_version }}/${{ matrix.appimage }}"
+            "${FREECAD_VERSION}/${FREECAD_APPIMAGE}"
         ),
-        "key: freecad-linux-x86_64-${{ matrix.freecad_version }}",
         r"\( -type f -o -type l \)",
-        'echo "### ${{ matrix.label }}" >> "$GITHUB_STEP_SUMMARY"',
+        "-executable -print -quit || true",
+        "MATRIX_LABEL: ${{ matrix.label }}",
+        'echo "### ${MATRIX_LABEL}" >> "$GITHUB_STEP_SUMMARY"',
+        'echo "" >> "$GITHUB_STEP_SUMMARY"',
         "name: benchmark-18-models-freecad-${{ matrix.freecad_version }}",
-        "live-freecad:",
-        "name: Live Headless FreeCAD Tests (Ubuntu)",
-        "needs: [live-freecad-matrix]",
-        "if: always()",
-        "needs.live-freecad-matrix.result",
-        "hygiene-guard:",
-        "lint-typecheck-unit:",
     ):
-        assert token in text, f"ci.yml missing expected token: {token}"
+        assert token in matrix_block, f"live-freecad-matrix missing: {token}"
+    assert "| head -n 1" not in matrix_block
+    dl_run = matrix_block.split("name: Download and extract FreeCAD AppImage", 1)[1].split(
+        "name: Locate FreeCADCmd", 1
+    )[0]
+    assert "${{ matrix.appimage }}" not in dl_run.split("run: |", 1)[1]
+    assert "${{ matrix.freecad_version }}" not in dl_run.split("run: |", 1)[1]
+    summary_run = matrix_block.split("name: Publish 18-model benchmark summary", 1)[1].split(
+        "name: Upload 18-model benchmark artifacts", 1
+    )[0]
+    assert "${{ matrix.label }}" not in summary_run.split("run: |", 1)[1]
+
+    gate_block = jobs["live-freecad"]
+    assert "    name: Live Headless FreeCAD Tests (Ubuntu)" in gate_block
+    assert "    needs: [live-freecad-matrix]" in gate_block
+    assert "    if: always()" in gate_block
+    assert "MATRIX_RESULT: ${{ needs.live-freecad-matrix.result }}" in gate_block
+    gate_run = gate_block.split("run: |", 1)[1]
+    assert "${{" not in gate_run
+    assert '[ "${MATRIX_RESULT}" != "success" ]' in gate_run
