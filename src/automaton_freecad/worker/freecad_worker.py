@@ -59,8 +59,13 @@ from lifecycle import (  # noqa: E402
 from sheetmetal import (  # noqa: E402
     handle_export_flat_pattern_dxf,
     handle_sheet_metal_base_wall,
+    handle_sheet_metal_bend_relief,
+    handle_sheet_metal_capabilities,
+    handle_sheet_metal_cutout,
     handle_sheet_metal_flange,
     handle_sheet_metal_hem,
+    handle_sheet_metal_jog,
+    handle_sheet_metal_multi_flange,
 )
 from sketches import handle_create_sketch, handle_list_sketches  # noqa: E402
 from solids import (  # noqa: E402
@@ -178,6 +183,11 @@ HANDLERS = {
     "sheet_metal_base_wall": handle_sheet_metal_base_wall,
     "sheet_metal_flange": handle_sheet_metal_flange,
     "sheet_metal_hem": handle_sheet_metal_hem,
+    "sheet_metal_cutout": handle_sheet_metal_cutout,
+    "sheet_metal_jog": handle_sheet_metal_jog,
+    "sheet_metal_bend_relief": handle_sheet_metal_bend_relief,
+    "sheet_metal_multi_flange": handle_sheet_metal_multi_flange,
+    "sheet_metal_capabilities": handle_sheet_metal_capabilities,
     "export_flat_pattern_dxf": handle_export_flat_pattern_dxf,
     "new_drawing": handle_new_drawing,
     "add_drawing_views": handle_add_drawing_views,
