@@ -487,16 +487,25 @@ def handle_add_joint(params: dict[str, Any]) -> dict[str, Any]:
         jgrp = _ensure_joint_group(doc, asm)
         j = jgrp.newObject("App::FeaturePython", joint_name)
         JointObject.Joint(j, JOINT_TYPE_MAP[joint_type])
-        # FreeCAD 26.3 derives Placement1/2 from findPlacement(ref) * Offset1/2;
-        # storing the local JCS in Offset1/2 makes asm.solve() deterministic headless.
-        j.Reference1 = (comp1, [""])
-        j.Reference2 = (comp2, [""])
+        # Set Offset1/2 before Reference1/2 so FreeCAD 1.0.2 does not trigger a
+        # premature preSolve with identity offsets before JCS placements are populated.
         j.Offset1 = plc1
         j.Offset2 = plc2
+        # FreeCAD 1.0.x uses assembly-rooted App::PropertyXLinkSubHidden references;
+        # FreeCAD 26.3+ uses component-rooted App::PropertyXLinkSub references.
+        if j.getTypeIdOfProperty("Reference1") == "App::PropertyXLinkSubHidden":
+            j.Reference1 = (asm, [f"{comp1.Name}.", f"{comp1.Name}."])
+            j.Reference2 = (asm, [f"{comp2.Name}.", f"{comp2.Name}."])
+        else:
+            j.Reference1 = (comp1, [""])
+            j.Reference2 = (comp2, [""])
         if distance_mm != 0.0 and hasattr(j, "Distance"):
             j.Distance = distance_mm
-        if angle_deg != 0.0 and hasattr(j, "Angle"):
-            j.Angle = angle_deg
+        if angle_deg != 0.0:
+            if hasattr(j, "Angle"):
+                j.Angle = angle_deg
+            elif joint_type == "Angle" and hasattr(j, "Distance"):
+                j.Distance = angle_deg
 
         j.Proxy.updateJCSPlacements(j)
         doc.recompute()
