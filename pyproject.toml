@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "automaton-freecad"
-version = "0.1.0b1"
+version = "0.1.0"
 description = "Parametric MCP server for FreeCAD with closed-loop OpenCASCADE verification and ISO/ANSI engineering standards."
 readme = "README.md"
 license = { text = "MIT" }
@@ -12,7 +12,7 @@ requires-python = ">=3.11"
 authors = [{ name = "FusedMfg" }]
 keywords = ["freecad", "mcp", "cad", "opencascade", "parametric", "engineering"]
 classifiers = [
-  "Development Status :: 4 - Beta",
+  "Development Status :: 5 - Production/Stable",
   "Intended Audience :: Developers",
   "Intended Audience :: Manufacturing",
   "License :: OSI Approved :: MIT License",
