@@ -13,7 +13,7 @@
 [![Official MCP Registry](https://img.shields.io/badge/MCP%20Registry-Official-10b981.svg)](https://registry.modelcontextprotocol.io/v0/servers?search=io.github.fusedmfg/automaton-freecad)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-3776AB.svg)](pyproject.toml)
-[![MCP Tools: 54](https://img.shields.io/badge/MCP%20Tools-54-0ea5e9.svg)](#current-tool-surface-54-mcp-tools)
+[![MCP Tools: 65](https://img.shields.io/badge/MCP%20Tools-65-0ea5e9.svg)](#current-tool-surface-65-mcp-tools)
 [![18-Model Benchmark](https://img.shields.io/badge/Live%20Benchmark-18%2F18%20PASS-16a34a.svg)](docs/BENCHMARK.md)
 [![Changelog](https://img.shields.io/badge/What's%20New-CHANGELOG.md-f59e0b.svg)](CHANGELOG.md)
 
@@ -40,7 +40,7 @@ Rendered directly from OpenCASCADE B-rep tessellation via `cad_capture_viewport`
 
 | Dimension | Raw `execute_code` Bridges | Automaton-FreeCAD |
 | :--- | :--- | :--- |
-| **Contract & Validation** | Untyped Python strings generated per turn | 54 typed MCP tools with strict Pydantic v2 schemas |
+| **Contract & Validation** | Untyped Python strings generated per turn | 65 typed MCP tools with strict Pydantic v2 schemas |
 | **Silent FreeCAD 26.x No-Ops** | Transforms/joints can return `Up-to-date` without moving geometry | Explicit `BaseFeature`/`Tip` wiring, JCS offsets, and geometric delta verification |
 | **Failure Recovery** | Broken features linger in the document tree | Automatic document transaction rollback on invalid B-rep or failed recompute |
 | **Standards Math** | LLM guesses gear/thread tables | Built-in ISO 68-1/261, ASME B1.1, ISO 53/DIN 3960, AGMA 2001, DIN 6885 engines |
@@ -60,23 +60,27 @@ Generate an MCP client configuration snippet:
 uvx automaton-freecad configure claude     # also: cursor, vscode, windsurf, codex
 ```
 
-## Current Tool Surface (54 MCP Tools)
+For full per-client configuration (Claude Desktop/Code, Cursor, VS Code Copilot, Windsurf, OpenAI Codex/SDK, Google Gemini) and troubleshooting, see [docs/AI-CLIENT-SETUP.md](docs/AI-CLIENT-SETUP.md).
+
+## Current Tool Surface (65 MCP Tools)
 
 | Category | Tools |
 | :--- | :--- |
 | **Session & Documents** | `cad_status`, `cad_new_document`, `cad_open_document`, `cad_save_document`, `cad_list_documents`, `cad_close_document` |
 | **Datum Planes & Sketches** | `cad_create_datum_plane`, `cad_create_sketch` (rectangle, circle, ellipse, polygon, slot, spline, polyline; multi-loop), `cad_list_sketches` |
+| **Parametric Variables & Expressions** | `cad_add_variable`, `cad_set_variable`, `cad_list_variables`, `cad_bind_expression` (`App::VarSet` + typed expression validation) |
 | **PartDesign Solids & Dress-Ups** | `cad_extrude_box`, `cad_extrude_cylinder`, `cad_extrude_from_sketch`, `cad_revolve_profile`, `cad_loft_profiles`, `cad_sweep_profile`, `cad_create_hole`, `cad_fillet_edges`, `cad_chamfer_edges`, `cad_shell_body`, `cad_add_draft`, `cad_circular_pattern`, `cad_linear_pattern`, `cad_mirror_features`, `cad_boolean_bodies` |
+| **Feature Lifecycle & Multi-Body** | `cad_delete_feature`, `cad_set_feature_suppressed`, `cad_rename_feature`, `cad_scale_body`, `cad_mirror_body`, `cad_split_body` |
 | **ISO/ANSI Standards Engines** | `cad_calculate_thread`, `cad_list_standard_threads`, `cad_create_thread` (physical 3D `SubtractiveHelix`), `cad_calculate_gear`, `cad_create_gear` (spur/helical involute + DIN 6885 keyway) |
 | **Native Assemblies** | `cad_new_assembly`, `cad_add_component`, `cad_set_component_transform`, `cad_ground_component`, `cad_add_joint`, `cad_list_components`, `cad_check_interference`, `cad_extract_bom` |
 | **Sheet Metal & Flat Pattern** | `cad_sheet_metal_base_wall`, `cad_sheet_metal_flange`, `cad_sheet_metal_hem`, `cad_export_flat_pattern_dxf` |
 | **TechDraw 2D Drawings** | `cad_new_drawing`, `cad_add_drawing_views`, `cad_add_drawing_dimension`, `cad_add_bom_table`, `cad_export_drawing` (vector PDF 1.4, SVG, DXF) |
-| **Inspection & Verification** | `cad_list_features`, `cad_query_faces`, `cad_query_edges`, `cad_get_mass_properties`, `cad_get_bounding_box`, `cad_check_geometry` |
-| **Interchange & Rendering** | `cad_export_model` (STEP, BREP, STL, 3MF), `cad_capture_viewport` (headless shaded PNG) |
+| **Inspection & Verification** | `cad_list_features` (includes suppression state), `cad_query_faces`, `cad_query_edges`, `cad_get_mass_properties`, `cad_get_bounding_box`, `cad_check_geometry` |
+| **Interchange & Rendering** | `cad_export_model` (STEP, BREP, STL, 3MF), `cad_import_model` (STEP, BREP, STL, 3MF + optional watertight mesh-to-solid), `cad_capture_viewport` (headless shaded PNG) |
 
 ### Optional Live GUI Mode
 
-To watch models build interactively inside FreeCAD's 3D viewport instead of headless mode, see [addon/AutomatonFreeCAD/README.md](addon/AutomatonFreeCAD/README.md).
+To watch models build interactively inside FreeCAD's 3D viewport instead of headless mode, see [docs/AI-CLIENT-SETUP.md#4-live-gui-mode-walkthrough-addonautomatonfreecad](docs/AI-CLIENT-SETUP.md#4-live-gui-mode-walkthrough-addonautomatonfreecad) and [addon/AutomatonFreeCAD/README.md](addon/AutomatonFreeCAD/README.md).
 
 See [docs/IMPLEMENTATION-PLAN.md](docs/IMPLEMENTATION-PLAN.md) for the verified Crux Lemmas and Phase 0–3 roadmap.
 
