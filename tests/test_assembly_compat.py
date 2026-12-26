@@ -441,3 +441,48 @@ def test_ci_workflow_matrix_and_gate_job() -> None:
     gate_run = gate_block.split("run: |", 1)[1]
     assert "${{" not in gate_run
     assert '[ "${MATRIX_RESULT}" != "success" ]' in gate_run
+
+
+def test_assembly_components_excludes_body_base_feature_and_members(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    pinion_shape = types.SimpleNamespace(
+        Name="PinionGearShape",
+        TypeId="Part::Feature",
+        Shape=_FakeShape(),
+    )
+    pad_feat = types.SimpleNamespace(
+        Name="PinionPad",
+        TypeId="PartDesign::Pad",
+        Shape=_FakeShape(),
+    )
+    pinion_body = types.SimpleNamespace(
+        Name="PinionGear",
+        TypeId="PartDesign::Body",
+        Shape=_FakeShape(),
+        BaseFeature=pinion_shape,
+        Group=[pinion_shape, pad_feat, None],
+    )
+    standalone = types.SimpleNamespace(
+        Name="BasePlate",
+        TypeId="Part::Feature",
+        Shape=_FakeShape(),
+    )
+    gear_link = types.SimpleNamespace(
+        Name="PinionGearLink",
+        TypeId="App::Link",
+    )
+    joint_group = types.SimpleNamespace(
+        Name="Joints",
+        TypeId="Assembly::JointGroup",
+    )
+    asm = types.SimpleNamespace(
+        Name="GearboxAsm",
+        TypeId="Assembly::AssemblyObject",
+        Group=[pinion_body, pinion_shape, pad_feat, standalone, gear_link, joint_group],
+    )
+    doc = _FakeDocument(asm)  # type: ignore[arg-type]
+    mod = _load_assembly_module(monkeypatch, doc)
+
+    comps = mod._assembly_components(asm)
+    assert [c.Name for c in comps] == ["PinionGear", "BasePlate", "PinionGearLink"]

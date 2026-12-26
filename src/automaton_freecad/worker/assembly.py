@@ -75,12 +75,28 @@ def _assembly_components(asm: Any) -> list[Any]:
         "App::Line",
         "App::Plane",
     }
+    group = tuple(getattr(asm, "Group", ()))
+    # On FreeCAD 1.0.2, PartDesign::Body internal BaseFeature/Group objects can also
+    # appear in asm.Group; exclude them so they are not treated as separate components.
+    body_owned_names: set[str] = set()
+    for obj in group:
+        if getattr(obj, "TypeId", "") == "PartDesign::Body":
+            base_feat = getattr(obj, "BaseFeature", None)
+            if base_feat is not None and getattr(base_feat, "Name", None):
+                body_owned_names.add(str(base_feat.Name))
+            for member in getattr(obj, "Group", ()):
+                if member is not None and getattr(member, "Name", None):
+                    body_owned_names.add(str(member.Name))
+
     comps: list[Any] = []
-    for obj in getattr(asm, "Group", ()):
+    for obj in group:
         type_id = getattr(obj, "TypeId", "")
         if type_id in skip_types:
             continue
         if type_id == "App::FeaturePython":
+            continue
+        obj_name = getattr(obj, "Name", None)
+        if obj_name and str(obj_name) in body_owned_names:
             continue
         if hasattr(obj, "Shape") or type_id == "App::Link":
             comps.append(obj)

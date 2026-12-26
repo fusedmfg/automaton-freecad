@@ -546,6 +546,10 @@ def handle_create_hole(params: dict[str, Any]) -> dict[str, Any]:
                 False,
             )
 
+        # FreeCAD 1.0.2 PartDesign::Hole calls getThroughAllLength() when setting
+        # DepthType = "ThroughAll", reading sketch.Shape before _finalize recomputes.
+        doc.recompute()
+
         vol_before, area_before = body_shape_metrics(body)
         hole = body.newObject("PartDesign::Hole", "Hole")
         hole.Profile = sketch
