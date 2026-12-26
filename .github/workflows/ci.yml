@@ -60,12 +60,19 @@ jobs:
       - name: Unit tests
         run: uv run pytest -q --tb=short -m "not live_freecad"
 
-  live-freecad:
-    name: Live Headless FreeCAD Tests (Ubuntu)
+  live-freecad-matrix:
+    name: Live Headless FreeCAD (${{ matrix.label }})
     runs-on: ubuntu-latest
-    env:
-      FREECAD_VERSION: "26.3"
-      FREECAD_APPIMAGE: "FreeCAD_26.3-Linux-x86_64.AppImage"
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - freecad_version: "1.0.2"
+            appimage: "FreeCAD_1.0.2-conda-Linux-x86_64-py311.AppImage"
+            label: "FreeCAD 1.0.2 Stable"
+          - freecad_version: "26.3"
+            appimage: "FreeCAD_26.3-Linux-x86_64.AppImage"
+            label: "FreeCAD 26.3"
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
@@ -88,18 +95,22 @@ jobs:
         uses: actions/cache@v6
         with:
           path: /tmp/freecad-appimage
-          key: freecad-linux-x86_64-${{ env.FREECAD_VERSION }}
+          key: freecad-linux-x86_64-${{ matrix.appimage }}
 
       - name: Download and extract FreeCAD AppImage
         if: steps.freecad-cache.outputs.cache-hit != 'true'
+        env:
+          FREECAD_VERSION: ${{ matrix.freecad_version }}
+          FREECAD_APPIMAGE: ${{ matrix.appimage }}
         run: |
+          set -euo pipefail
           mkdir -p /tmp/freecad-appimage
           cd /tmp/freecad-appimage
-          curl -fsSL -o "${{ env.FREECAD_APPIMAGE }}" \
-            "https://github.com/FreeCAD/FreeCAD/releases/download/${{ env.FREECAD_VERSION }}/${{ env.FREECAD_APPIMAGE }}"
-          chmod +x "${{ env.FREECAD_APPIMAGE }}"
-          ./"${{ env.FREECAD_APPIMAGE }}" --appimage-extract >/dev/null
-          rm -f "${{ env.FREECAD_APPIMAGE }}"
+          curl -fsSL -o "${FREECAD_APPIMAGE}" \
+            "https://github.com/FreeCAD/FreeCAD/releases/download/${FREECAD_VERSION}/${FREECAD_APPIMAGE}"
+          chmod +x "${FREECAD_APPIMAGE}"
+          ./"${FREECAD_APPIMAGE}" --appimage-extract >/dev/null
+          rm -f "${FREECAD_APPIMAGE}"
 
       - name: Locate FreeCADCmd and run doctor + live tests
         env:
@@ -107,10 +118,15 @@ jobs:
           AUTOMATON_FREECAD_BENCHMARK_OUT: output/benchmark
         run: |
           set -euo pipefail
-          FC_CMD=$(find /tmp/freecad-appimage/squashfs-root -type f \( -name "freecadcmd" -o -name "FreeCADCmd" \) -executable | head -n 1)
+          FC_CMD=""
+          if [ -d /tmp/freecad-appimage/squashfs-root ]; then
+            FC_CMD=$(find /tmp/freecad-appimage/squashfs-root \( -type f -o -type l \) \( -name "freecadcmd" -o -name "FreeCADCmd" \) -executable -print -quit || true)
+          fi
           if [ -z "${FC_CMD}" ]; then
             echo "::error::Could not locate freecadcmd inside extracted AppImage."
-            find /tmp/freecad-appimage/squashfs-root -maxdepth 4 -iname "*freecad*"
+            if [ -d /tmp/freecad-appimage/squashfs-root ]; then
+              find /tmp/freecad-appimage/squashfs-root -maxdepth 4 -iname "*freecad*"
+            fi
             exit 1
           fi
           echo "Using FreeCADCmd: ${FC_CMD}"
@@ -121,8 +137,12 @@ jobs:
       - name: Publish 18-model benchmark summary
         if: always()
         shell: bash
+        env:
+          MATRIX_LABEL: ${{ matrix.label }}
         run: |
           if [ -f output/benchmark/summary.md ]; then
+            echo "### ${MATRIX_LABEL}" >> "$GITHUB_STEP_SUMMARY"
+            echo "" >> "$GITHUB_STEP_SUMMARY"
             cat output/benchmark/summary.md >> "$GITHUB_STEP_SUMMARY"
           fi
 
@@ -130,7 +150,24 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: benchmark-18-models
+          name: benchmark-18-models-freecad-${{ matrix.freecad_version }}
           path: output/benchmark/
           if-no-files-found: ignore
           retention-days: 14
+
+  live-freecad:
+    name: Live Headless FreeCAD Tests (Ubuntu)
+    needs: [live-freecad-matrix]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require all FreeCAD matrix jobs to succeed
+        shell: bash
+        env:
+          MATRIX_RESULT: ${{ needs.live-freecad-matrix.result }}
+        run: |
+          if [ "${MATRIX_RESULT}" != "success" ]; then
+            echo "::error::FreeCAD matrix result was '${MATRIX_RESULT}'."
+            exit 1
+          fi
+          echo "All FreeCAD matrix jobs succeeded."

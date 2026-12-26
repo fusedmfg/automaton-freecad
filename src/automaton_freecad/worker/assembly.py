@@ -75,12 +75,28 @@ def _assembly_components(asm: Any) -> list[Any]:
         "App::Line",
         "App::Plane",
     }
+    group = tuple(getattr(asm, "Group", ()))
+    # On FreeCAD 1.0.2, PartDesign::Body internal BaseFeature/Group objects can also
+    # appear in asm.Group; exclude them so they are not treated as separate components.
+    body_owned_names: set[str] = set()
+    for obj in group:
+        if getattr(obj, "TypeId", "") == "PartDesign::Body":
+            base_feat = getattr(obj, "BaseFeature", None)
+            if base_feat is not None and getattr(base_feat, "Name", None):
+                body_owned_names.add(str(base_feat.Name))
+            for member in getattr(obj, "Group", ()):
+                if member is not None and getattr(member, "Name", None):
+                    body_owned_names.add(str(member.Name))
+
     comps: list[Any] = []
-    for obj in getattr(asm, "Group", ()):
+    for obj in group:
         type_id = getattr(obj, "TypeId", "")
         if type_id in skip_types:
             continue
         if type_id == "App::FeaturePython":
+            continue
+        obj_name = getattr(obj, "Name", None)
+        if obj_name and str(obj_name) in body_owned_names:
             continue
         if hasattr(obj, "Shape") or type_id == "App::Link":
             comps.append(obj)
@@ -487,18 +503,36 @@ def handle_add_joint(params: dict[str, Any]) -> dict[str, Any]:
         jgrp = _ensure_joint_group(doc, asm)
         j = jgrp.newObject("App::FeaturePython", joint_name)
         JointObject.Joint(j, JOINT_TYPE_MAP[joint_type])
-        # FreeCAD 26.3 derives Placement1/2 from findPlacement(ref) * Offset1/2;
-        # storing the local JCS in Offset1/2 makes asm.solve() deterministic headless.
-        j.Reference1 = (comp1, [""])
-        j.Reference2 = (comp2, [""])
+        # Set Offset1/2 before Reference1/2 so FreeCAD 1.0.2 does not trigger a
+        # premature preSolve with identity offsets before JCS placements are populated.
         j.Offset1 = plc1
         j.Offset2 = plc2
+        # FreeCAD 1.0.x uses assembly-rooted App::PropertyXLinkSubHidden references;
+        # FreeCAD 26.3+ uses component-rooted App::PropertyXLinkSub references.
+        if j.getTypeIdOfProperty("Reference1") == "App::PropertyXLinkSubHidden":
+            j.Reference1 = (asm, [f"{comp1.Name}.", f"{comp1.Name}."])
+            j.Reference2 = (asm, [f"{comp2.Name}.", f"{comp2.Name}."])
+        else:
+            j.Reference1 = (comp1, [""])
+            j.Reference2 = (comp2, [""])
+
+        # Populate Placement1/2 before setting Distance/Angle so FreeCAD 1.0.2's
+        # JointObject.onChanged (preventParallel / solveIfAllowed) sees final JCS placements.
+        j.Proxy.updateJCSPlacements(j)
+
         if distance_mm != 0.0 and hasattr(j, "Distance"):
             j.Distance = distance_mm
-        if angle_deg != 0.0 and hasattr(j, "Angle"):
-            j.Angle = angle_deg
+        if angle_deg != 0.0:
+            if hasattr(j, "Angle"):
+                j.Angle = angle_deg
+            elif joint_type == "Angle" and hasattr(j, "Distance"):
+                j.Distance = angle_deg
+            else:
+                raise ValueError(
+                    f"angle_deg is not supported for joint_type '{joint_type}' on this "
+                    "FreeCAD version (joint has no Angle property)."
+                )
 
-        j.Proxy.updateJCSPlacements(j)
         doc.recompute()
         solve_rc = int(asm.solve())
         doc.recompute()
