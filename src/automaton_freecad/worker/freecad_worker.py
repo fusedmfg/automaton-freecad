@@ -83,8 +83,14 @@ from solids import (  # noqa: E402
 from standards import handle_create_gear, handle_create_thread  # noqa: E402
 from techdraw import (  # noqa: E402
     handle_add_bom_table,
+    handle_add_detail_view,
+    handle_add_drawing_center_line,
+    handle_add_drawing_center_mark,
     handle_add_drawing_dimension,
+    handle_add_drawing_gdt,
+    handle_add_drawing_surface_finish,
     handle_add_drawing_views,
+    handle_add_section_view,
     handle_export_drawing,
     handle_new_drawing,
 )
@@ -175,6 +181,12 @@ HANDLERS = {
     "export_flat_pattern_dxf": handle_export_flat_pattern_dxf,
     "new_drawing": handle_new_drawing,
     "add_drawing_views": handle_add_drawing_views,
+    "add_section_view": handle_add_section_view,
+    "add_detail_view": handle_add_detail_view,
+    "add_drawing_center_mark": handle_add_drawing_center_mark,
+    "add_drawing_center_line": handle_add_drawing_center_line,
+    "add_drawing_gdt": handle_add_drawing_gdt,
+    "add_drawing_surface_finish": handle_add_drawing_surface_finish,
     "add_drawing_dimension": handle_add_drawing_dimension,
     "add_bom_table": handle_add_bom_table,
     "export_drawing": handle_export_drawing,

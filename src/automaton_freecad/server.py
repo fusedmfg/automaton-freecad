@@ -27,17 +27,23 @@ from automaton_freecad.protocol import (
     BomResult,
     BooleanOp,
     BoundingBoxResult,
+    CenterLineOrientation,
     ComponentSummary,
     CreateGearResult,
     CreateSketchResult,
     CreateThreadResult,
     DatumPlaneResult,
     DeleteFeatureResult,
+    DetailViewResult,
     DocumentSummary,
     DrawingBomTableResult,
+    DrawingCenterLineResult,
+    DrawingCenterMarkResult,
     DrawingDimensionResult,
     DrawingFormat,
+    DrawingGdtResult,
     DrawingResult,
+    DrawingSurfaceFinishResult,
     DrawingTemplateName,
     DrawingViewsResult,
     DrawingViewType,
@@ -52,6 +58,7 @@ from automaton_freecad.protocol import (
     FeatureOperationResult,
     FeatureSummary,
     FlatPatternDxfResult,
+    GdtCharacteristic,
     GearSpecResult,
     GearStandardName,
     GeometryCheckResult,
@@ -64,11 +71,14 @@ from automaton_freecad.protocol import (
     JointType,
     ListVariablesResult,
     MassPropertiesResult,
+    MaterialCondition,
     NormalAxis,
     RenameFeatureResult,
     RevolveAxis,
     RotationAxis,
     SaveDocumentResult,
+    SectionPlaneName,
+    SectionViewResult,
     SheetMetalResult,
     ShellJoinType,
     SketchShape,
@@ -77,6 +87,9 @@ from automaton_freecad.protocol import (
     SplitKeepMode,
     StatusResult,
     SuppressFeatureResult,
+    SurfaceFinishType,
+    SurfaceLaySymbol,
+    SurfaceRoughnessParam,
     SweepMode,
     ThreadFilter,
     ThreadSpecResult,
@@ -1014,6 +1027,204 @@ def create_server(bridge: FreeCADBridge | None = None) -> MCPServer:
             },
         )
         return DrawingViewsResult.model_validate(data)
+
+    @mcp.tool()
+    def cad_add_section_view(
+        source_objects: list[str] | None = None,
+        plane: SectionPlaneName | None = None,
+        offset_mm: float = 0.0,
+        plane_origin_mm: list[float] | None = None,
+        plane_normal: list[float] | None = None,
+        flip_direction: bool = False,
+        label: str = "A",
+        parent_view_name: str | None = None,
+        hatch_spacing_mm: float = 2.5,
+        hatch_angle_deg: float = 45.0,
+        scale: float | None = None,
+        x_mm: float | None = None,
+        y_mm: float | None = None,
+        page_name: str | None = None,
+        document_name: str | None = None,
+    ) -> SectionViewResult:
+        """Add a true B-rep cross-section view with scanline hatching and optional cut line."""
+        data = _active_bridge().call(
+            "add_section_view",
+            {
+                "source_objects": source_objects,
+                "plane": plane,
+                "offset_mm": offset_mm,
+                "plane_origin_mm": plane_origin_mm,
+                "plane_normal": plane_normal,
+                "flip_direction": flip_direction,
+                "label": label,
+                "parent_view_name": parent_view_name,
+                "hatch_spacing_mm": hatch_spacing_mm,
+                "hatch_angle_deg": hatch_angle_deg,
+                "scale": scale,
+                "x_mm": x_mm,
+                "y_mm": y_mm,
+                "page_name": page_name,
+                "document_name": document_name,
+            },
+        )
+        return SectionViewResult.model_validate(data)
+
+    @mcp.tool()
+    def cad_add_detail_view(
+        parent_view_name: str,
+        radius_mm: float,
+        center_x_mm: float = 0.0,
+        center_y_mm: float = 0.0,
+        magnification: float = 2.0,
+        label: str = "B",
+        x_mm: float | None = None,
+        y_mm: float | None = None,
+        page_name: str | None = None,
+        document_name: str | None = None,
+    ) -> DetailViewResult:
+        """Add a magnified circular detail view clipped analytically from a parent view."""
+        data = _active_bridge().call(
+            "add_detail_view",
+            {
+                "parent_view_name": parent_view_name,
+                "radius_mm": radius_mm,
+                "center_x_mm": center_x_mm,
+                "center_y_mm": center_y_mm,
+                "magnification": magnification,
+                "label": label,
+                "x_mm": x_mm,
+                "y_mm": y_mm,
+                "page_name": page_name,
+                "document_name": document_name,
+            },
+        )
+        return DetailViewResult.model_validate(data)
+
+    @mcp.tool()
+    def cad_add_drawing_center_mark(
+        view_name: str | None = None,
+        x_mm: float | None = None,
+        y_mm: float | None = None,
+        radius_mm: float | None = None,
+        extension_mm: float = 2.0,
+        cross_size_mm: float = 2.5,
+        gap_mm: float = 1.0,
+        min_radius_mm: float = 0.5,
+        page_name: str | None = None,
+        document_name: str | None = None,
+    ) -> DrawingCenterMarkResult:
+        """Add center marks from circular edges on a view or at explicit (x_mm, y_mm)."""
+        data = _active_bridge().call(
+            "add_drawing_center_mark",
+            {
+                "view_name": view_name,
+                "x_mm": x_mm,
+                "y_mm": y_mm,
+                "radius_mm": radius_mm,
+                "extension_mm": extension_mm,
+                "cross_size_mm": cross_size_mm,
+                "gap_mm": gap_mm,
+                "min_radius_mm": min_radius_mm,
+                "page_name": page_name,
+                "document_name": document_name,
+            },
+        )
+        return DrawingCenterMarkResult.model_validate(data)
+
+    @mcp.tool()
+    def cad_add_drawing_center_line(
+        start_mm: list[float] | None = None,
+        end_mm: list[float] | None = None,
+        view_name: str | None = None,
+        orientation: CenterLineOrientation = "both",
+        extension_mm: float = 4.0,
+        page_name: str | None = None,
+        document_name: str | None = None,
+    ) -> DrawingCenterLineResult:
+        """Add dash-dot centerlines explicitly or through a view's projected bounding-box center."""
+        data = _active_bridge().call(
+            "add_drawing_center_line",
+            {
+                "start_mm": start_mm,
+                "end_mm": end_mm,
+                "view_name": view_name,
+                "orientation": orientation,
+                "extension_mm": extension_mm,
+                "page_name": page_name,
+                "document_name": document_name,
+            },
+        )
+        return DrawingCenterLineResult.model_validate(data)
+
+    @mcp.tool()
+    def cad_add_drawing_gdt(
+        characteristic: GdtCharacteristic,
+        tolerance_mm: float,
+        target_x_mm: float,
+        target_y_mm: float,
+        diameter_zone: bool = False,
+        material_condition: MaterialCondition = "RFS",
+        datums: list[str] | None = None,
+        datum_modifiers: list[MaterialCondition] | None = None,
+        datum_feature_label: str | None = None,
+        x_mm: float | None = None,
+        y_mm: float | None = None,
+        page_name: str | None = None,
+        document_name: str | None = None,
+    ) -> DrawingGdtResult:
+        """Add a vector GD&T feature control frame with leader arrow and optional datum symbol."""
+        data = _active_bridge().call(
+            "add_drawing_gdt",
+            {
+                "characteristic": characteristic,
+                "tolerance_mm": tolerance_mm,
+                "target_x_mm": target_x_mm,
+                "target_y_mm": target_y_mm,
+                "diameter_zone": diameter_zone,
+                "material_condition": material_condition,
+                "datums": datums,
+                "datum_modifiers": datum_modifiers,
+                "datum_feature_label": datum_feature_label,
+                "x_mm": x_mm,
+                "y_mm": y_mm,
+                "page_name": page_name,
+                "document_name": document_name,
+            },
+        )
+        return DrawingGdtResult.model_validate(data)
+
+    @mcp.tool()
+    def cad_add_drawing_surface_finish(
+        value_um: float,
+        x_mm: float,
+        y_mm: float,
+        symbol_type: SurfaceFinishType = "material_removal_required",
+        parameter: SurfaceRoughnessParam = "Ra",
+        upper_value_um: float | None = None,
+        process_note: str | None = None,
+        lay: SurfaceLaySymbol | None = None,
+        leader_target_mm: list[float] | None = None,
+        page_name: str | None = None,
+        document_name: str | None = None,
+    ) -> DrawingSurfaceFinishResult:
+        """Add an ISO 1302 surface finish symbol with optional lay, process note, and leader."""
+        data = _active_bridge().call(
+            "add_drawing_surface_finish",
+            {
+                "value_um": value_um,
+                "x_mm": x_mm,
+                "y_mm": y_mm,
+                "symbol_type": symbol_type,
+                "parameter": parameter,
+                "upper_value_um": upper_value_um,
+                "process_note": process_note,
+                "lay": lay,
+                "leader_target_mm": leader_target_mm,
+                "page_name": page_name,
+                "document_name": document_name,
+            },
+        )
+        return DrawingSurfaceFinishResult.model_validate(data)
 
     @mcp.tool()
     def cad_add_drawing_dimension(

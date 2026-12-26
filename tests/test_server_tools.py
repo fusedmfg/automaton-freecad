@@ -1,4 +1,4 @@
-"""Unit tests verifying MCPServer registration and mock-bridge tool invocations (65 tools)."""
+"""Unit tests verifying MCPServer registration and mock-bridge tool invocations (71 tools)."""
 
 from __future__ import annotations
 
@@ -51,6 +51,12 @@ EXPECTED_TOOLS = {
     "cad_export_flat_pattern_dxf",
     "cad_new_drawing",
     "cad_add_drawing_views",
+    "cad_add_section_view",
+    "cad_add_detail_view",
+    "cad_add_drawing_center_mark",
+    "cad_add_drawing_center_line",
+    "cad_add_drawing_gdt",
+    "cad_add_drawing_surface_finish",
     "cad_add_drawing_dimension",
     "cad_add_bom_table",
     "cad_export_drawing",
@@ -264,6 +270,83 @@ class _RecordingBridge:
                 },
                 "size_mm": [40.0, 30.0, 20.0],
             }
+        if method == "add_section_view":
+            return {
+                "document_name": "Doc",
+                "page_name": "DrawingPage",
+                "view_name": "Section_A",
+                "label": "A-A",
+                "x_mm": 200.0,
+                "y_mm": 120.0,
+                "scale": 1.0,
+                "plane_origin_mm": [0.0, 0.0, 5.0],
+                "view_normal": [0.0, 0.0, 1.0],
+                "parent_view_name": payload["parent_view_name"],
+                "cut_face_count": 1,
+                "hatch_line_count": 12,
+            }
+        if method == "add_detail_view":
+            return {
+                "document_name": "Doc",
+                "page_name": "DrawingPage",
+                "view_name": "Detail_B",
+                "parent_view_name": payload["parent_view_name"],
+                "label": payload["label"],
+                "x_mm": 220.0,
+                "y_mm": 80.0,
+                "scale": 2.0,
+                "magnification": payload["magnification"],
+                "callout_center_sheet_mm": [80.0, 120.0],
+                "callout_radius_mm": payload["radius_mm"],
+                "detail_radius_mm": payload["radius_mm"] * payload["magnification"],
+                "clipped_segment_count": 6,
+            }
+        if method == "add_drawing_center_mark":
+            return {
+                "document_name": "Doc",
+                "page_name": "DrawingPage",
+                "annotation_name": "CenterMark_1",
+                "view_name": payload["view_name"],
+                "marks_added": [{"x_mm": 50.0, "y_mm": 60.0, "radius_mm": 5.0}],
+                "total_center_marks": 1,
+            }
+        if method == "add_drawing_center_line":
+            return {
+                "document_name": "Doc",
+                "page_name": "DrawingPage",
+                "annotation_name": "CenterLine_1",
+                "view_name": payload["view_name"],
+                "lines_added": [{"start_mm": [10.0, 20.0], "end_mm": [50.0, 20.0]}],
+                "total_center_lines": 1,
+            }
+        if method == "add_drawing_gdt":
+            return {
+                "document_name": "Doc",
+                "page_name": "DrawingPage",
+                "annotation_name": "GDT_1",
+                "characteristic": payload["characteristic"],
+                "tolerance_mm": payload["tolerance_mm"],
+                "diameter_zone": payload["diameter_zone"],
+                "material_condition": payload["material_condition"],
+                "datums": payload["datums"] or [],
+                "datum_feature_label": payload["datum_feature_label"],
+                "x_mm": 110.0,
+                "y_mm": 120.0,
+                "gdt_count": 1,
+            }
+        if method == "add_drawing_surface_finish":
+            return {
+                "document_name": "Doc",
+                "page_name": "DrawingPage",
+                "annotation_name": "SurfaceFinish_1",
+                "symbol_type": payload["symbol_type"],
+                "parameter": payload["parameter"],
+                "value_um": payload["value_um"],
+                "upper_value_um": payload["upper_value_um"],
+                "x_mm": payload["x_mm"],
+                "y_mm": payload["y_mm"],
+                "surface_finish_count": 1,
+            }
         raise AssertionError(f"Unexpected RPC method: {method}")
 
 
@@ -272,7 +355,7 @@ def test_create_server_registers_all_expected_tools() -> None:
     tools = asyncio.run(server.list_tools())
     registered = {t.name for t in tools}
     assert registered == EXPECTED_TOOLS
-    assert len(registered) == 65
+    assert len(registered) == 71
 
 
 def test_server_forwards_extrude_box_and_runs_pure_python_calculators() -> None:
@@ -488,3 +571,78 @@ def test_server_forwards_lifecycle_and_multibody_tools() -> None:
             "document_name": None,
         },
     )
+
+
+def test_server_forwards_phase5_techdraw_tools() -> None:
+    bridge = _RecordingBridge()
+    server = create_server(bridge=bridge)  # type: ignore[arg-type]
+
+    sec_call = asyncio.run(
+        server.call_tool(
+            "cad_add_section_view",
+            {"plane": "XY", "offset_mm": 5.0, "parent_view_name": "View_front"},
+        )
+    )
+    assert not sec_call.is_error
+    assert sec_call.structured_content is not None
+    assert sec_call.structured_content["label"] == "A-A"
+
+    det_call = asyncio.run(
+        server.call_tool(
+            "cad_add_detail_view",
+            {"parent_view_name": "Section_A", "radius_mm": 10.0, "magnification": 2.0},
+        )
+    )
+    assert not det_call.is_error
+    assert det_call.structured_content is not None
+    assert det_call.structured_content["detail_radius_mm"] == 20.0
+
+    cm_call = asyncio.run(
+        server.call_tool("cad_add_drawing_center_mark", {"view_name": "View_top"})
+    )
+    assert not cm_call.is_error
+    assert cm_call.structured_content is not None
+    assert cm_call.structured_content["total_center_marks"] == 1
+
+    cl_call = asyncio.run(
+        server.call_tool("cad_add_drawing_center_line", {"view_name": "View_top"})
+    )
+    assert not cl_call.is_error
+    assert cl_call.structured_content is not None
+    assert cl_call.structured_content["total_center_lines"] == 1
+
+    gdt_call = asyncio.run(
+        server.call_tool(
+            "cad_add_drawing_gdt",
+            {
+                "characteristic": "position",
+                "tolerance_mm": 0.05,
+                "target_x_mm": 50.0,
+                "target_y_mm": 60.0,
+                "diameter_zone": True,
+                "material_condition": "MMC",
+                "datums": ["A", "B"],
+            },
+        )
+    )
+    assert not gdt_call.is_error
+    assert gdt_call.structured_content is not None
+    assert gdt_call.structured_content["gdt_count"] == 1
+
+    sf_call = asyncio.run(
+        server.call_tool(
+            "cad_add_drawing_surface_finish",
+            {"value_um": 1.6, "x_mm": 100.0, "y_mm": 100.0, "lay": "="},
+        )
+    )
+    assert not sf_call.is_error
+    assert sf_call.structured_content is not None
+    assert sf_call.structured_content["surface_finish_count"] == 1
+    assert [m for m, _p in bridge.calls] == [
+        "add_section_view",
+        "add_detail_view",
+        "add_drawing_center_mark",
+        "add_drawing_center_line",
+        "add_drawing_gdt",
+        "add_drawing_surface_finish",
+    ]

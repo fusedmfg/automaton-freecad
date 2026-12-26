@@ -12,7 +12,15 @@ from automaton_freecad.protocol import (
     BoundExpressionInfo,
     BoundingBoxMm,
     BridgeError,
+    CenterLineSegment,
+    CenterMarkPlacement,
     DeleteFeatureResult,
+    DetailViewResult,
+    DrawingCenterLineResult,
+    DrawingCenterMarkResult,
+    DrawingGdtResult,
+    DrawingSurfaceFinishResult,
+    ExportDrawingResult,
     FeatureSummary,
     ImportModelResult,
     KernelVerification,
@@ -20,6 +28,7 @@ from automaton_freecad.protocol import (
     RenameFeatureResult,
     RpcRequest,
     RpcResponse,
+    SectionViewResult,
     SketchShape,
     SplitBodyResult,
     SuppressFeatureResult,
@@ -366,3 +375,116 @@ def test_import_model_result_contract() -> None:
         size_mm=[40.0, 30.0, 20.0],
     )
     assert ImportModelResult.model_validate_json(mesh_res.model_dump_json()) == mesh_res
+
+
+def test_phase5_techdraw_result_contracts() -> None:
+    sec = SectionViewResult(
+        document_name="Doc",
+        page_name="Page",
+        view_name="Section_A",
+        label="A-A",
+        x_mm=150.0,
+        y_mm=100.0,
+        scale=1.0,
+        plane_origin_mm=[0.0, 0.0, 5.0],
+        view_normal=[0.0, 0.0, 1.0],
+        parent_view_name="View_front",
+        cut_face_count=1,
+        hatch_line_count=14,
+    )
+    assert SectionViewResult.model_validate_json(sec.model_dump_json()) == sec
+    with pytest.raises(ValidationError):
+        SectionViewResult.model_validate({**sec.model_dump(), "x_mm": float("nan")})
+    with pytest.raises(ValidationError):
+        SectionViewResult.model_validate({**sec.model_dump(), "extra": 1})
+
+    det = DetailViewResult(
+        document_name="Doc",
+        page_name="Page",
+        view_name="Detail_B",
+        parent_view_name="Section_A",
+        label="B",
+        x_mm=220.0,
+        y_mm=80.0,
+        scale=2.0,
+        magnification=2.0,
+        callout_center_sheet_mm=[150.0, 100.0],
+        callout_radius_mm=10.0,
+        detail_radius_mm=20.0,
+        clipped_segment_count=8,
+    )
+    assert DetailViewResult.model_validate_json(det.model_dump_json()) == det
+    with pytest.raises(ValidationError):
+        DetailViewResult.model_validate({**det.model_dump(), "magnification": float("inf")})
+
+    cm = DrawingCenterMarkResult(
+        document_name="Doc",
+        page_name="Page",
+        annotation_name="CenterMark_1",
+        view_name="View_top",
+        marks_added=[CenterMarkPlacement(x_mm=50.0, y_mm=60.0, radius_mm=6.0)],
+        total_center_marks=1,
+    )
+    assert DrawingCenterMarkResult.model_validate_json(cm.model_dump_json()) == cm
+    with pytest.raises(ValidationError):
+        CenterMarkPlacement.model_validate({"x_mm": 0.0, "y_mm": float("nan"), "radius_mm": 5.0})
+
+    cl = DrawingCenterLineResult(
+        document_name="Doc",
+        page_name="Page",
+        annotation_name="CenterLine_1",
+        view_name="View_top",
+        lines_added=[CenterLineSegment(start_mm=[10.0, 20.0], end_mm=[90.0, 20.0])],
+        total_center_lines=1,
+    )
+    assert DrawingCenterLineResult.model_validate_json(cl.model_dump_json()) == cl
+    with pytest.raises(ValidationError):
+        CenterLineSegment.model_validate({"start_mm": [0.0, float("inf")], "end_mm": [1.0, 1.0]})
+
+    gdt = DrawingGdtResult(
+        document_name="Doc",
+        page_name="Page",
+        annotation_name="GDT_1",
+        characteristic="position",
+        tolerance_mm=0.05,
+        diameter_zone=True,
+        material_condition="MMC",
+        datums=["A", "B"],
+        datum_feature_label="A",
+        x_mm=120.0,
+        y_mm=130.0,
+        gdt_count=1,
+    )
+    assert DrawingGdtResult.model_validate_json(gdt.model_dump_json()) == gdt
+    with pytest.raises(ValidationError):
+        DrawingGdtResult.model_validate({**gdt.model_dump(), "characteristic": "unknown"})
+
+    sf = DrawingSurfaceFinishResult(
+        document_name="Doc",
+        page_name="Page",
+        annotation_name="SurfaceFinish_1",
+        symbol_type="material_removal_required",
+        parameter="Ra",
+        value_um=1.6,
+        upper_value_um=3.2,
+        x_mm=140.0,
+        y_mm=150.0,
+        surface_finish_count=1,
+    )
+    assert DrawingSurfaceFinishResult.model_validate_json(sf.model_dump_json()) == sf
+    with pytest.raises(ValidationError):
+        DrawingSurfaceFinishResult.model_validate({**sf.model_dump(), "value_um": float("nan")})
+
+    # ExportDrawingResult keeps backward compatibility when new counters are omitted
+    exp = ExportDrawingResult(
+        document_name="Doc",
+        page_name="Page",
+        format="pdf",
+        output_path="/tmp/out.pdf",
+        size_bytes=1234,
+        view_count=2,
+        visible_edge_count=20,
+        hidden_edge_count=4,
+    )
+    assert exp.hatch_line_count == 0
+    assert exp.annotation_count == 0
