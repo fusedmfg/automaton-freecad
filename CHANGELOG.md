@@ -4,9 +4,18 @@ All notable changes to **Automaton-FreeCAD** will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
-with PEP 440 pre-release tags (`0.1.0a2`).
+with PEP 440 pre-release tags (`0.1.0b1`).
 
 ## [Unreleased]
+
+## [0.1.0b1] - 2026-12-25
+
+### Added
+- **Phase 4 — Parametric `App::VarSet` Variables, Feature Lifecycle, Multi-Body Transforms, Import & Setup Guide (54 → 65 MCP tools):**
+  - **Parametric `App::VarSet` Variables & Expression Binding (`#18`, PR `#28`):** Added `cad_add_variable`, `cad_set_variable`, `cad_list_variables`, and `cad_bind_expression` with strict `VariableValue` union contracts, pre-binding `obj.evalExpression()` unit/type validation, path-based unit inference (`.Base.x/y/z` → `mm`, `.Rotation.Angle` → `deg`), attribute/keyword shadowing guards (`Name`, `TypeId`, `PropertiesList`, `class`), `Constraints[idx]` ↔ `.Constraints.<Name>` normalization, non-negative `length` enforcement, `RecomputesFrozen` & error-snapshot diffing, expression-clearing persistence verification, and rollback failure diagnostics via `exc.add_note(...)`.
+  - **Feature Lifecycle & Multi-Body Operations (`#19`, PR `#29`):** Added `cad_delete_feature`, `cad_set_feature_suppressed`, `cad_rename_feature`, `cad_scale_body` (uniform analytical + non-uniform affine matrix), `cad_mirror_body`, and `cad_split_body` (`both`/`positive`/`negative`, diagonal/custom planes, `AllowCompound=True` for multi-solid halves), plus `FeatureSummary.suppressed`. Hardened with `Originals` pattern guards, base-solid suppression chain guards, `PartDesign::FeatureBase` deletion guard, internal `*_Shape` helper filtering in multi-body `cad_list_features()`, and sibling helper name reservation.
+  - **CAD & Mesh Import (`#20`, PR `#30`):** Added `cad_import_model` for `.step`/`.stp`, `.brep`/`.brp`, `.stl`, and `.3mf` with strict extension allowlist, format parity checks, 256 MiB file limit, `PartDesign::Body` wrapping (`as_body=False` for surfaces), `Mesh::Feature` import, and optional watertight `convert_mesh_to_solid=True` (with per-shell multi-shell conversion and ≤5% volume drift check). Hardened `.3mf` imports with a pure-stdlib `zipfile` pre-check blocking ZIP bombs (≤256 entries, ≤64/128 MiB uncompressed, ≤100× ratio), path traversal, and XML `<!DOCTYPE`/`<!ENTITY` declarations, plus automatic `<model unit="...">` scaling (`micron`/`millimeter`/`centimeter`/`inch`/`foot`/`meter` → `mm`).
+  - **AI Client Setup Guide & README Update (`#21`, PR `#31`):** Added `docs/AI-CLIENT-SETUP.md` covering Claude Desktop/Code, Cursor, VS Code Copilot, Windsurf, OpenAI Codex/Agents SDK, Google Gemini (CLI/Antigravity/ADK), Linux AppImage setup, optional Live GUI Addon walkthrough (`addon/AutomatonFreeCAD`), environment variables, starter prompts, and troubleshooting. Updated `README.md` to reflect all 65 MCP tools.
 
 ## [0.1.0a2] - 2026-12-25
 

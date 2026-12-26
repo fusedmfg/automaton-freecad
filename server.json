@@ -6,12 +6,12 @@
     "url": "https://github.com/fusedmfg/automaton-freecad",
     "source": "github"
   },
-  "version": "0.1.0a2",
+  "version": "0.1.0b1",
   "packages": [
     {
       "registryType": "pypi",
       "identifier": "automaton-freecad",
-      "version": "0.1.0a2",
+      "version": "0.1.0b1",
       "transport": {
         "type": "stdio"
       }
