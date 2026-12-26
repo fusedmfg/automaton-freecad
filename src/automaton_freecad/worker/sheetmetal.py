@@ -466,6 +466,83 @@ def _build_jog_solid(
     return face.extrude(extrude_vec)
 
 
+def _merge_shared_corner_relief(
+    side_a: str,
+    corner_a: str,
+    side_b: str,
+    corner_b: str,
+    rel_a: dict[str, Any] | None,
+    rel_b: dict[str, Any] | None,
+    ba: dict[str, Any],
+    bb: dict[str, Any],
+) -> tuple[str, float | None, float | None]:
+    """Merge relief spec across two adjacent edges at a shared corner, rejecting conflicts."""
+    if rel_a is not None and rel_b is not None:
+        rt_a = str(rel_a["relief_type"])
+        rt_b = str(rel_b["relief_type"])
+        if rt_a != rt_b:
+            raise ValueError(
+                f"Conflicting explicit relief_type at shared corner ({side_a}:{corner_a}='{rt_a}' "
+                f"vs {side_b}:{corner_b}='{rt_b}')."
+            )
+        rt = rt_a
+        rw_a = rel_a.get("relief_width_mm")
+        rw_b = rel_b.get("relief_width_mm")
+        if rw_a is not None and rw_b is not None and abs(float(rw_a) - float(rw_b)) > EPS:
+            raise ValueError(
+                f"Conflicting explicit relief_width_mm at shared corner "
+                f"({side_a}:{corner_a}={rw_a} vs {side_b}:{corner_b}={rw_b})."
+            )
+        rw = float(rw_a) if rw_a is not None else (float(rw_b) if rw_b is not None else None)
+        rd_a = rel_a.get("relief_depth_mm")
+        rd_b = rel_b.get("relief_depth_mm")
+        if rd_a is not None and rd_b is not None and abs(float(rd_a) - float(rd_b)) > EPS:
+            raise ValueError(
+                f"Conflicting explicit relief_depth_mm at shared corner "
+                f"({side_a}:{corner_a}={rd_a} vs {side_b}:{corner_b}={rd_b})."
+            )
+        rd = float(rd_a) if rd_a is not None else (float(rd_b) if rd_b is not None else None)
+        return (rt, rw, rd)
+
+    if rel_a is not None or rel_b is not None:
+        chosen = rel_a if rel_a is not None else rel_b
+        assert chosen is not None
+        rt = str(chosen["relief_type"])
+        rw_val = chosen.get("relief_width_mm")
+        rd_val = chosen.get("relief_depth_mm")
+        return (
+            rt,
+            float(rw_val) if rw_val is not None else None,
+            float(rd_val) if rd_val is not None else None,
+        )
+
+    rt_a = str(ba.get("relief_type", "none"))
+    rt_b = str(bb.get("relief_type", "none"))
+    if rt_a != "none" and rt_b != "none" and rt_a != rt_b:
+        raise ValueError(
+            f"Conflicting bend relief_type at shared corner ({side_a}='{rt_a}' vs "
+            f"{side_b}='{rt_b}')."
+        )
+    rt = rt_a if rt_a != "none" else rt_b
+    rw_a = ba.get("relief_width_mm") if rt_a != "none" else None
+    rw_b = bb.get("relief_width_mm") if rt_b != "none" else None
+    if rw_a is not None and rw_b is not None and abs(float(rw_a) - float(rw_b)) > EPS:
+        raise ValueError(
+            f"Conflicting bend relief_width_mm at shared corner "
+            f"({side_a}={rw_a} vs {side_b}={rw_b})."
+        )
+    rw = float(rw_a) if rw_a is not None else (float(rw_b) if rw_b is not None else None)
+    rd_a = ba.get("relief_depth_mm") if rt_a != "none" else None
+    rd_b = bb.get("relief_depth_mm") if rt_b != "none" else None
+    if rd_a is not None and rd_b is not None and abs(float(rd_a) - float(rd_b)) > EPS:
+        raise ValueError(
+            f"Conflicting bend relief_depth_mm at shared corner "
+            f"({side_a}={rd_a} vs {side_b}={rd_b})."
+        )
+    rd = float(rd_a) if rd_a is not None else (float(rd_b) if rd_b is not None else None)
+    return (rt, rw, rd)
+
+
 def _compute_effective_layout(
     spec: dict[str, Any],
 ) -> tuple[dict[str, tuple[float, float]], list[dict[str, Any]]]:
@@ -504,11 +581,9 @@ def _compute_effective_layout(
         rel_a = relief_map.get((side_a, corner_a))
         rel_b = relief_map.get((side_b, corner_b))
 
-        # Check relief type precedence: explicit relief entries first, else bend-level relief_type
-        rt_a = str(rel_a["relief_type"]) if rel_a else str(ba.get("relief_type", "none"))
-        rt_b = str(rel_b["relief_type"]) if rel_b else str(bb.get("relief_type", "none"))
-        chosen_rel = rel_a or rel_b
-        rt = rt_a if rt_a != "none" else rt_b
+        rt, merged_rw, merged_rd = _merge_shared_corner_relief(
+            side_a, corner_a, side_b, corner_b, rel_a, rel_b, ba, bb
+        )
 
         overhang_a = _compute_overhang(
             float(ba["bend_radius_mm"]),
@@ -538,24 +613,8 @@ def _compute_effective_layout(
                 bend_radius_mm=r_ref,
                 length_mm=length_mm,
                 width_mm=width_mm,
-                relief_width_mm=(
-                    float(chosen_rel["relief_width_mm"])
-                    if chosen_rel and chosen_rel.get("relief_width_mm") is not None
-                    else (
-                        ba.get("relief_width_mm")
-                        if ba.get("relief_width_mm") is not None
-                        else bb.get("relief_width_mm")
-                    )
-                ),
-                relief_depth_mm=(
-                    float(chosen_rel["relief_depth_mm"])
-                    if chosen_rel and chosen_rel.get("relief_depth_mm") is not None
-                    else (
-                        ba.get("relief_depth_mm")
-                        if ba.get("relief_depth_mm") is not None
-                        else bb.get("relief_depth_mm")
-                    )
-                ),
+                relief_width_mm=merged_rw,
+                relief_depth_mm=merged_rd,
             )
             notch_size = w_r if rt == "tear" else d_r
             corner_inset = max(corner_inset, notch_size)
@@ -611,14 +670,24 @@ def _compute_effective_layout(
                     va, vb = 0.0, w_r
                 else:
                     vb = insets[side]["start"]
-                    va = max(0.0, vb - w_r)
+                    if w_r > vb + EPS:
+                        raise ValueError(
+                            f"Relief width ({w_r:.4f} mm) exceeds start_inset_mm ({vb:.4f} mm) "
+                            f"on edge '{side}'."
+                        )
+                    va = vb - w_r
             else:
                 if insets[side]["end"] <= EPS:
                     insets[side]["end"] = w_r
                     va, vb = elen - w_r, elen
                 else:
                     va = elen - insets[side]["end"]
-                    vb = min(elen, va + w_r)
+                    if w_r > insets[side]["end"] + EPS:
+                        raise ValueError(
+                            f"Relief width ({w_r:.4f} mm) exceeds end_inset_mm "
+                            f"({insets[side]['end']:.4f} mm) on edge '{side}'."
+                        )
+                    vb = va + w_r
             if vb - va > EPS:
                 effective_reliefs.append(
                     {
@@ -1023,8 +1092,8 @@ def _build_cutout_cutter(
             return Part.Face(Part.makePolygon(pts)).extrude(extrude_vec)
 
         s = math.sqrt(0.5)
-        iw = hw - cr
-        ih = hh - cr
+        iw = max(0.0, hw - cr)
+        ih = max(0.0, hh - cr)
         edges: list[Any] = []
         # Bottom edge -> BR arc -> Right edge -> TR arc -> Top edge -> TL arc -> Left edge -> BL arc
         c_pts = [
@@ -1205,6 +1274,40 @@ def _simplify_closed_poly_with_bulge(
     return out
 
 
+def _emit_single_relief_contour(
+    emit_fn: Any,
+    origin_xy: tuple[float, float],
+    u_vec: tuple[float, float],
+    v_vec: tuple[float, float],
+    relief_type: str,
+    va: float,
+    vb: float,
+    dr: float,
+) -> None:
+    """Emit flat-pattern contour vertices matching _build_relief_cutter 3D geometry."""
+    if relief_type in ("rectangular", "tear"):
+        emit_fn(origin_xy, u_vec, v_vec, 0.0, va)
+        emit_fn(origin_xy, u_vec, v_vec, -dr, va)
+        emit_fn(origin_xy, u_vec, v_vec, -dr, vb)
+        emit_fn(origin_xy, u_vec, v_vec, 0.0, vb)
+        return
+
+    w = vb - va
+    r = min(0.5 * w, dr)
+    if 0.5 * w <= dr + EPS:
+        u_c = -dr + r
+        emit_fn(origin_xy, u_vec, v_vec, 0.0, va)
+        emit_fn(origin_xy, u_vec, v_vec, u_c, va, -1.0)
+        emit_fn(origin_xy, u_vec, v_vec, u_c, vb)
+        emit_fn(origin_xy, u_vec, v_vec, 0.0, vb)
+        return
+
+    emit_fn(origin_xy, u_vec, v_vec, 0.0, va, -QUARTER_ARC_BULGE)
+    emit_fn(origin_xy, u_vec, v_vec, -r, va + r)
+    emit_fn(origin_xy, u_vec, v_vec, -r, vb - r, -QUARTER_ARC_BULGE)
+    emit_fn(origin_xy, u_vec, v_vec, 0.0, vb)
+
+
 def _build_flat_contour_with_bulge(
     spec: dict[str, Any],
     spans: dict[str, tuple[float, float]],
@@ -1350,10 +1453,8 @@ def _build_flat_contour_with_bulge(
             va = float(s_rel_start["v_start"])
             vb = float(s_rel_start["v_end"])
             dr = float(s_rel_start["relief_depth_mm"])
-            _emit(origin_xy, u_vec, v_vec, 0.0, va)
-            _emit(origin_xy, u_vec, v_vec, -dr, va)
-            _emit(origin_xy, u_vec, v_vec, -dr, vb)
-            _emit(origin_xy, u_vec, v_vec, 0.0, vb)
+            s_rt = str(s_rel_start["relief_type"])
+            _emit_single_relief_contour(_emit, origin_xy, u_vec, v_vec, s_rt, va, vb, dr)
 
         # Flange / hem / jog tab
         _emit(origin_xy, u_vec, v_vec, 0.0, vs)
@@ -1366,10 +1467,8 @@ def _build_flat_contour_with_bulge(
             va = float(s_rel_end["v_start"])
             vb = float(s_rel_end["v_end"])
             dr = float(s_rel_end["relief_depth_mm"])
-            _emit(origin_xy, u_vec, v_vec, 0.0, va)
-            _emit(origin_xy, u_vec, v_vec, -dr, va)
-            _emit(origin_xy, u_vec, v_vec, -dr, vb)
-            _emit(origin_xy, u_vec, v_vec, 0.0, vb)
+            s_rt = str(s_rel_end["relief_type"])
+            _emit_single_relief_contour(_emit, origin_xy, u_vec, v_vec, s_rt, va, vb, dr)
 
         # End corner relief
         if rel_end is not None:
@@ -1460,8 +1559,8 @@ def _cutout_dxf_entities(
         if cr <= EPS:
             corners = [(-hw, -hh), (hw, -hh), (hw, hh), (-hw, hh)]
             return _polyline([(*_flat_pt(dx, dy), 0.0) for dx, dy in corners])
-        iw = hw - cr
-        ih = hh - cr
+        iw = max(0.0, hw - cr)
+        ih = max(0.0, hh - cr)
         raw_verts = [
             (-iw, -hh, 0.0),
             (iw, -hh, QUARTER_ARC_BULGE),
@@ -1792,15 +1891,21 @@ def _apply_bend_feature(
         )
 
         if backend_used == "sheetmetal_addon":
-            vol_before, area_before = body_shape_metrics(body)
-            spec_opt = _load_spec(body) if has_spec else {"bends": [], "reliefs": [], "cutouts": []}
-            thickness_mm = float(spec_opt.get("thickness_mm", 1.0))
+            if has_spec:
+                raise ValueError(
+                    f"Body '{body.Name}' carries a native AutomatonSheetMetalSpec manifest. "
+                    "Mixing backend='sheetmetal_addon' on a native sheet-metal body is "
+                    "disallowed because subsequent native rebuilds would discard the addon bend. "
+                    "Use backend='native' or target a non-manifest body."
+                )
             br_raw = params.get("bend_radius_mm")
-            bend_radius_mm = (
-                require_positive(br_raw, "bend_radius_mm")
-                if br_raw is not None
-                else float(spec_opt.get("bend_radius_mm", thickness_mm)) * default_radius_factor
-            )
+            if br_raw is None:
+                raise ValueError(
+                    "bend_radius_mm is required when using backend='sheetmetal_addon' on a "
+                    "non-manifest body."
+                )
+            bend_radius_mm = require_positive(br_raw, "bend_radius_mm")
+            vol_before, area_before = body_shape_metrics(body)
             addon_shape = execute_addon_bend(
                 doc,
                 body,
@@ -1817,8 +1922,14 @@ def _apply_bend_feature(
                 relief_depth_mm=relief_depth_mm,
                 vol_before=vol_before,
             )
-            if hasattr(body, "BaseFeature") and body.BaseFeature is not None:
-                body.BaseFeature.Shape = addon_shape
+            base_feat = getattr(body, "BaseFeature", None)
+            if base_feat is not None:
+                base_feat.Shape = addon_shape
+            elif getattr(body, "Shape", None) is not addon_shape:
+                raise RuntimeError(
+                    f"Body '{body.Name}' has no BaseFeature to assign the SheetMetal addon "
+                    "result shape; refusing to silently discard geometry."
+                )
             doc.recompute()
             tip = getattr(body, "Tip", None)
             if tip is None:
@@ -1838,15 +1949,14 @@ def _apply_bend_feature(
                 )
             doc.commitTransaction()
             tx_open = False
-            k_factor = float(spec_opt.get("k_factor", 0.40))
-            ba = math.radians(bend_angle_deg) * (bend_radius_mm + k_factor * thickness_mm)
+            empty_spec: dict[str, Any] = {"bends": [], "reliefs": [], "cutouts": []}
             return _sheet_metal_response(
                 doc=doc,
                 body=body,
                 operation=kind,
-                bend_allowance_mm=ba,
-                spec=spec_opt,
-                effective_reliefs=list(spec_opt.get("reliefs", [])),
+                bend_allowance_mm=0.0,
+                spec=empty_spec,
+                effective_reliefs=[],
                 verification=verification,
                 backend_used="sheetmetal_addon",
             )
@@ -2220,7 +2330,7 @@ def handle_sheet_metal_bend_relief(params: dict[str, Any]) -> dict[str, Any]:
             doc,
             body,
             tip,
-            expected_delta="decrease",
+            expected_delta="any",
             vol_before=vol_before,
             area_before=area_before,
         )
@@ -2304,7 +2414,7 @@ def handle_sheet_metal_cutout(params: dict[str, Any]) -> dict[str, Any]:
             raise ValueError(
                 "rectangle cutout accepts only width_mm, height_mm, and corner_radius_mm."
             )
-        if 2.0 * corner_radius_mm > min(width_mm, height_mm) + EPS:
+        if 2.0 * corner_radius_mm > min(width_mm, height_mm):
             raise ValueError(
                 f"corner_radius_mm ({corner_radius_mm}) must be <= min(width_mm, height_mm) / 2 "
                 f"({0.5 * min(width_mm, height_mm):.4f})."
@@ -2323,7 +2433,7 @@ def handle_sheet_metal_cutout(params: dict[str, Any]) -> dict[str, Any]:
     elif shape == "slot":
         if slot_length_mm is None or slot_width_mm is None:
             raise ValueError("slot cutout requires positive slot_length_mm and slot_width_mm.")
-        if slot_length_mm <= slot_width_mm:
+        if slot_length_mm <= slot_width_mm + 2.0 * EPS:
             raise ValueError(
                 f"slot cutout requires slot_length_mm ({slot_length_mm}) > "
                 f"slot_width_mm ({slot_width_mm})."

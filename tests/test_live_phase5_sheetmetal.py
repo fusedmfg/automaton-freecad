@@ -296,7 +296,7 @@ def test_live_sheet_metal_jog_and_cutout_on_jog_tab(tmp_path: Path) -> None:
         )
         assert j2.verification.valid is True
 
-        # Cutout on jog tab "jog:+X"
+        # Cutout on jog tab "jog:+X" (+Z) and "jog:-X" (-Z)
         c_jog = SheetMetalResult.model_validate(
             bridge.call(
                 "sheet_metal_cutout",
@@ -313,6 +313,42 @@ def test_live_sheet_metal_jog_and_cutout_on_jog_tab(tmp_path: Path) -> None:
         )
         assert c_jog.verification.valid is True
         assert c_jog.cutout_count == 1
+
+        c_jog_neg = SheetMetalResult.model_validate(
+            bridge.call(
+                "sheet_metal_cutout",
+                {
+                    "shape": "circle",
+                    "target_wall": "jog:-X",
+                    "center_u_mm": 7.5,
+                    "center_v_mm": 25.0,
+                    "diameter_mm": 5.0,
+                    "body_name": "JogPart",
+                    "document_name": doc.name,
+                },
+            )
+        )
+        assert c_jog_neg.verification.valid is True
+        assert c_jog_neg.cutout_count == 2
+        assert (c_jog.verification.volume_mm3 - c_jog_neg.verification.volume_mm3) == pytest.approx(
+            math.pi * 2.5**2 * t, rel=1e-2
+        )
+
+        # Degenerate slot (length == width + 1e-8) must be rejected
+        with pytest.raises(BridgeError, match="slot_length_mm"):
+            bridge.call(
+                "sheet_metal_cutout",
+                {
+                    "shape": "slot",
+                    "target_wall": "base",
+                    "center_u_mm": 40.0,
+                    "center_v_mm": 25.0,
+                    "slot_length_mm": 6.0 + 1e-8,
+                    "slot_width_mm": 6.0,
+                    "body_name": "JogPart",
+                    "document_name": doc.name,
+                },
+            )
 
         chk = GeometryCheckResult.model_validate(
             bridge.call(
@@ -336,7 +372,7 @@ def test_live_sheet_metal_jog_and_cutout_on_jog_tab(tmp_path: Path) -> None:
         ba90 = math.radians(90.0) * (r + k * t)
         ba45 = math.radians(45.0) * (r + k * t)
         assert dxf.bend_count == 4
-        assert dxf.cutout_count == 1
+        assert dxf.cutout_count == 2
         assert dxf.flat_length_mm == pytest.approx(
             80.0 + (2.0 * ba90 + 6.0 + 20.0) + (2.0 * ba45 + 0.0 + 15.0), rel=1e-4
         )
@@ -518,6 +554,269 @@ def test_live_sheet_metal_multi_flange_and_reliefs(tmp_path: Path) -> None:
                     "flange_length_mm": 15.0,
                     "backend": "sheetmetal_addon",
                     "body_name": "Bracket",
+                    "document_name": doc.name,
+                },
+            )
+
+        bridge.call("close_document", {"name": doc.name})
+    finally:
+        bridge.close()
+
+
+@pytest.mark.live_freecad
+def test_live_sheet_metal_audit_regressions_reliefs_and_rotated_cutouts(
+    tmp_path: Path,
+) -> None:
+    _require_freecad()
+    bridge = FreeCADBridge()
+    try:
+        doc = DocumentSummary.model_validate(bridge.call("new_document", {"name": "SmAuditDoc"}))
+        t = 2.0
+        bridge.call(
+            "sheet_metal_base_wall",
+            {
+                "length_mm": 100.0,
+                "width_mm": 60.0,
+                "thickness_mm": t,
+                "bend_radius_mm": 2.0,
+                "k_factor": 0.40,
+                "body_name": "ReliefPart",
+                "document_name": doc.name,
+            },
+        )
+
+        # Partial flange with start_inset=8, end_inset=8
+        p_fl = SheetMetalResult.model_validate(
+            bridge.call(
+                "sheet_metal_flange",
+                {
+                    "edge_side": "+X",
+                    "flange_length_mm": 20.0,
+                    "bend_angle_deg": 90.0,
+                    "start_inset_mm": 8.0,
+                    "end_inset_mm": 8.0,
+                    "body_name": "ReliefPart",
+                    "document_name": doc.name,
+                },
+            )
+        )
+        assert p_fl.verification.valid is True
+
+        # Reject explicit relief_width_mm exceeding non-zero start_inset_mm
+        with pytest.raises(BridgeError, match="exceeds start_inset_mm"):
+            bridge.call(
+                "sheet_metal_bend_relief",
+                {
+                    "relief_type": "rectangular",
+                    "edge_side": "+X",
+                    "corners": "start",
+                    "relief_width_mm": 10.0,
+                    "relief_depth_mm": 4.0,
+                    "body_name": "ReliefPart",
+                    "document_name": doc.name,
+                },
+            )
+
+        # Retroactive rectangular relief: exact removed volume = 2 * (w * d * t)
+        w_rel, d_rel = 4.0, 5.0
+        r_rect = SheetMetalResult.model_validate(
+            bridge.call(
+                "sheet_metal_bend_relief",
+                {
+                    "relief_type": "rectangular",
+                    "edge_side": "+X",
+                    "corners": "both",
+                    "relief_width_mm": w_rel,
+                    "relief_depth_mm": d_rel,
+                    "body_name": "ReliefPart",
+                    "document_name": doc.name,
+                },
+            )
+        )
+        assert r_rect.verification.valid is True
+        assert (p_fl.verification.volume_mm3 - r_rect.verification.volume_mm3) == pytest.approx(
+            2.0 * w_rel * d_rel * t, rel=1e-3
+        )
+
+        # Cutout overlapping single-flange relief notch ([95, 100] x [4, 8]) must be rejected
+        with pytest.raises(BridgeError, match="overlaps"):
+            bridge.call(
+                "sheet_metal_cutout",
+                {
+                    "shape": "circle",
+                    "target_wall": "base",
+                    "center_u_mm": 94.0,
+                    "center_v_mm": 6.0,
+                    "diameter_mm": 6.0,
+                    "body_name": "ReliefPart",
+                    "document_name": doc.name,
+                },
+            )
+
+        # Switching rectangular -> round (semicircular cap, 0.5*w <= d_r) increases volume & works!
+        r_round = SheetMetalResult.model_validate(
+            bridge.call(
+                "sheet_metal_bend_relief",
+                {
+                    "relief_type": "round",
+                    "edge_side": "+X",
+                    "corners": "both",
+                    "relief_width_mm": w_rel,
+                    "relief_depth_mm": d_rel,
+                    "body_name": "ReliefPart",
+                    "document_name": doc.name,
+                },
+            )
+        )
+        assert r_round.verification.valid is True
+        assert r_round.verification.volume_mm3 > r_rect.verification.volume_mm3
+        dxf_semi = tmp_path / "relief_semi.dxf"
+        FlatPatternDxfResult.model_validate(
+            bridge.call(
+                "export_flat_pattern_dxf",
+                {
+                    "output_path": str(dxf_semi),
+                    "body_name": "ReliefPart",
+                    "document_name": doc.name,
+                },
+            )
+        )
+        # Semicircular end cap bulge = -1.000000 matching 3D geometry
+        assert "\n42\n-1.000000\n" in dxf_semi.read_text(encoding="ascii")
+
+        # Switching round -> obround with 0.5*w > d_r emits quarter-arc fillets (-0.414214)
+        r_ob = SheetMetalResult.model_validate(
+            bridge.call(
+                "sheet_metal_bend_relief",
+                {
+                    "relief_type": "obround",
+                    "edge_side": "+X",
+                    "corners": "both",
+                    "relief_width_mm": 6.0,
+                    "relief_depth_mm": 2.0,
+                    "body_name": "ReliefPart",
+                    "document_name": doc.name,
+                },
+            )
+        )
+        assert r_ob.verification.valid is True
+        dxf_ob = tmp_path / "relief_ob.dxf"
+        FlatPatternDxfResult.model_validate(
+            bridge.call(
+                "export_flat_pattern_dxf",
+                {
+                    "output_path": str(dxf_ob),
+                    "body_name": "ReliefPart",
+                    "document_name": doc.name,
+                },
+            )
+        )
+        assert "\n42\n-0.414214\n" in dxf_ob.read_text(encoding="ascii")
+
+        # Switching obround -> tear relief succeeds even though volume increases
+        r_tear = SheetMetalResult.model_validate(
+            bridge.call(
+                "sheet_metal_bend_relief",
+                {
+                    "relief_type": "tear",
+                    "edge_side": "+X",
+                    "corners": "both",
+                    "relief_depth_mm": 3.0,
+                    "body_name": "ReliefPart",
+                    "document_name": doc.name,
+                },
+            )
+        )
+        assert r_tear.verification.valid is True
+        assert r_tear.verification.volume_mm3 > r_ob.verification.volume_mm3
+
+        # Rotated rectangle cutout removed volume + rotated AABB rejection
+        vol_before_rot = r_tear.verification.volume_mm3
+        rot_cut = SheetMetalResult.model_validate(
+            bridge.call(
+                "sheet_metal_cutout",
+                {
+                    "shape": "rectangle",
+                    "target_wall": "base",
+                    "center_u_mm": 50.0,
+                    "center_v_mm": 30.0,
+                    "width_mm": 20.0,
+                    "height_mm": 10.0,
+                    "angle_deg": 45.0,
+                    "body_name": "ReliefPart",
+                    "document_name": doc.name,
+                },
+            )
+        )
+        assert rot_cut.verification.valid is True
+        assert (vol_before_rot - rot_cut.verification.volume_mm3) == pytest.approx(
+            20.0 * 10.0 * t, rel=1e-3
+        )
+        # Unrotated fits (half-height=5 < 8), but 45° rotated AABB exceeds v=0 edge!
+        with pytest.raises(BridgeError, match="outside wall bounds"):
+            bridge.call(
+                "sheet_metal_cutout",
+                {
+                    "shape": "rectangle",
+                    "target_wall": "base",
+                    "center_u_mm": 50.0,
+                    "center_v_mm": 8.0,
+                    "width_mm": 20.0,
+                    "height_mm": 10.0,
+                    "angle_deg": 45.0,
+                    "body_name": "ReliefPart",
+                    "document_name": doc.name,
+                },
+            )
+
+        chk = GeometryCheckResult.model_validate(
+            bridge.call(
+                "check_geometry",
+                {"body_name": "ReliefPart", "document_name": doc.name, "run_bop_check": True},
+            )
+        )
+        assert chk.valid is True
+
+        # Conflicting shared-corner explicit reliefs must be rejected cleanly
+        bridge.call(
+            "sheet_metal_base_wall",
+            {
+                "length_mm": 80.0,
+                "width_mm": 60.0,
+                "thickness_mm": 2.0,
+                "bend_radius_mm": 2.0,
+                "k_factor": 0.40,
+                "body_name": "ConflictPart",
+                "document_name": doc.name,
+            },
+        )
+        bridge.call(
+            "sheet_metal_multi_flange",
+            {
+                "edge_sides": ["+X", "+Y"],
+                "flange_length_mm": 15.0,
+                "body_name": "ConflictPart",
+                "document_name": doc.name,
+            },
+        )
+        bridge.call(
+            "sheet_metal_bend_relief",
+            {
+                "relief_type": "rectangular",
+                "edge_side": "+X",
+                "corners": "end",
+                "body_name": "ConflictPart",
+                "document_name": doc.name,
+            },
+        )
+        with pytest.raises(BridgeError, match="Conflicting explicit relief_type"):
+            bridge.call(
+                "sheet_metal_bend_relief",
+                {
+                    "relief_type": "round",
+                    "edge_side": "+Y",
+                    "corners": "start",
+                    "body_name": "ConflictPart",
                     "document_name": doc.name,
                 },
             )

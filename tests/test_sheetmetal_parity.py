@@ -24,12 +24,14 @@ class _FakeShape:
         volume: float = 15000.0,
         valid: bool = True,
         null: bool = False,
+        solids: int = 1,
         x_len: float = 120.0,
         y_len: float = 60.0,
     ) -> None:
         self.Volume = volume
         self._valid = valid
         self._null = null
+        self.Solids = [object() for _ in range(solids)]
         self.BoundBox = types.SimpleNamespace(XLength=x_len, YLength=y_len)
 
     def isNull(self) -> bool:
@@ -119,19 +121,35 @@ def test_mocked_addon_capabilities_and_package_xml_version(
     sm_cmd.__file__ = str(addon_dir / "SheetMetalCmd.py")  # type: ignore[assignment]
     sm_cmd.smMakeWall = lambda **kwargs: _FakeShape()  # type: ignore[attr-defined]
 
+    sm_relief = types.ModuleType("SheetMetalReliefCmd")
+    sm_relief.SMMakeRelief = lambda **kwargs: _FakeShape()  # type: ignore[attr-defined]
+
+    sm_fold = types.ModuleType("SheetMetalFoldCmd")
+    sm_fold.SMMakeFold = lambda **kwargs: _FakeShape()  # type: ignore[attr-defined]
+
     sm_unfolder = types.ModuleType("SheetMetalUnfolder")
     sm_unfolder.getUnfold = lambda body, **kwargs: "0\nEOF\n"  # type: ignore[attr-defined]
 
     monkeypatch.setitem(sys.modules, "SheetMetalCmd", sm_cmd)
+    monkeypatch.setitem(sys.modules, "SheetMetalReliefCmd", sm_relief)
+    monkeypatch.setitem(sys.modules, "SheetMetalFoldCmd", sm_fold)
     monkeypatch.setitem(sys.modules, "SheetMetalUnfolder", sm_unfolder)
 
     caps = sheetmetal_addon.probe_sheetmetal_addon()
     assert caps["addon_installed"] is True
     assert caps["addon_version"] == "0.7.99"
-    assert caps["available_modules"] == ["SheetMetalCmd", "SheetMetalUnfolder"]
+    assert "SheetMetalCmd" in caps["available_modules"]
+    assert "SheetMetalUnfolder" in caps["available_modules"]
     assert "flange" in caps["supported_addon_operations"]
-    assert "hem" in caps["supported_addon_operations"]
+    # hem must NOT be aliased to smMakeWall; jog/bend_relief are native-only
+    assert "hem" not in caps["supported_addon_operations"]
+    assert "jog" not in caps["supported_addon_operations"]
+    assert "bend_relief" not in caps["supported_addon_operations"]
     assert "export_flat_pattern_dxf" in caps["supported_addon_operations"]
+
+    # Adding a dedicated smMakeHem exposes "hem"
+    sm_cmd.smMakeHem = lambda **kwargs: _FakeShape()  # type: ignore[attr-defined]
+    assert "hem" in sheetmetal_addon.probe_sheetmetal_addon()["supported_addon_operations"]
 
     # Explicit __version__ wins over package.xml
     sm_cmd.__version__ = "1.2.3"  # type: ignore[attr-defined]
@@ -316,3 +334,170 @@ def test_mocked_addon_unfold_dxf_modes_and_errors(
         sheetmetal_addon.resolve_backend(
             "sheetmetal_addon", has_spec=True, operation="export_flat_pattern_dxf"
         )
+
+
+def test_addon_audit_guards_nan_stale_file_import_error_and_manifest_mix(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    # 1. NaN volume and multi-solid rejected by _validate_addon_shape
+    with pytest.raises(RuntimeError, match="non-positive volume"):
+        sheetmetal_addon._validate_addon_shape(_FakeShape(volume=float("nan")), "flange")
+    with pytest.raises(RuntimeError, match="single solid"):
+        sheetmetal_addon._validate_addon_shape(_FakeShape(volume=1000.0, solids=2), "flange")
+
+    # 2. Stale pre-existing out_path must NOT vacuously pass execute_addon_unfold_dxf
+    _clear_addon_modules(monkeypatch)
+    sm_unfold_cmd = types.ModuleType("SheetMetalUnfoldCmd")
+    sm_unfold_cmd.SMUnfoldUnattended = lambda body, **kwargs: {}  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "SheetMetalUnfoldCmd", sm_unfold_cmd)
+
+    stale_path = tmp_path / "stale.dxf"
+    stale_path.write_text("STALE_CONTENT", encoding="ascii")
+    with pytest.raises(RuntimeError, match="empty file"):
+        sheetmetal_addon.execute_addon_unfold_dxf(_FakeDoc(), _FakeBody(), out_path=stale_path)
+    assert not stale_path.exists()
+
+    # 3. Raw DXF string parses true entity bounds (ignoring POLYLINE 0,0 header)
+    raw_dxf = "\n".join(
+        [
+            "0",
+            "SECTION",
+            "2",
+            "ENTITIES",
+            "0",
+            "POLYLINE",
+            "8",
+            "OUTER",
+            "10",
+            "0.0",
+            "20",
+            "0.0",
+            "0",
+            "VERTEX",
+            "10",
+            "10.0",
+            "20",
+            "20.0",
+            "0",
+            "VERTEX",
+            "10",
+            "60.0",
+            "20",
+            "20.0",
+            "0",
+            "VERTEX",
+            "10",
+            "60.0",
+            "20",
+            "50.0",
+            "0",
+            "VERTEX",
+            "10",
+            "10.0",
+            "20",
+            "50.0",
+            "0",
+            "SEQEND",
+            "0",
+            "ENDSEC",
+            "0",
+            "EOF",
+        ]
+    )
+    sm_unfold_cmd.SMUnfoldUnattended = lambda body, **kwargs: raw_dxf  # type: ignore[attr-defined]
+    parsed_path = tmp_path / "parsed.dxf"
+    parsed_res = sheetmetal_addon.execute_addon_unfold_dxf(
+        _FakeDoc(), _FakeBody(), out_path=parsed_path
+    )
+    assert parsed_res["flat_length_mm"] == pytest.approx(50.0)
+    assert parsed_res["flat_width_mm"] == pytest.approx(30.0)
+
+    # 4. Corrupted addon import errors (SyntaxError / missing inner dep) are NOT swallowed
+    def _bad_import(name: str) -> Any:
+        if name == "SheetMetalCmd":
+            raise SyntaxError("corrupt SheetMetalCmd.py")
+        raise ModuleNotFoundError(f"No module named '{name}'", name=name)
+
+    monkeypatch.setattr(sheetmetal_addon.importlib, "import_module", _bad_import)
+    with pytest.raises(SyntaxError, match="corrupt SheetMetalCmd"):
+        sheetmetal_addon.probe_sheetmetal_addon()
+
+    def _missing_dep_import(name: str) -> Any:
+        if name == "SheetMetalCmd":
+            raise ModuleNotFoundError("No module named 'broken_dep'", name="broken_dep")
+        raise ModuleNotFoundError(f"No module named '{name}'", name=name)
+
+    monkeypatch.setattr(sheetmetal_addon.importlib, "import_module", _missing_dep_import)
+    with pytest.raises(RuntimeError, match="broken_dep"):
+        sheetmetal_addon.probe_sheetmetal_addon()
+
+    # 5. Mixing backend='sheetmetal_addon' on a manifest body is disallowed
+    fake_fc = types.ModuleType("FreeCAD")
+    fake_part = types.ModuleType("Part")
+    monkeypatch.setitem(sys.modules, "FreeCAD", fake_fc)
+    monkeypatch.setitem(sys.modules, "Part", fake_part)
+    import sheetmetal as sm_mod
+
+    sm_cmd = types.ModuleType("SheetMetalCmd")
+    sm_cmd.SMMakeWall = lambda **kwargs: _FakeShape(volume=15000.0)  # type: ignore[attr-defined]
+    monkeypatch.setattr(
+        sheetmetal_addon.importlib,
+        "import_module",
+        lambda n: (
+            sm_cmd if n == "SheetMetalCmd" else (_ for _ in ()).throw(ModuleNotFoundError(name=n))
+        ),
+    )
+    manifest_body = _FakeBody()
+    manifest_body.AutomatonSheetMetalSpec = (  # type: ignore[attr-defined]
+        '{"length_mm":100,"width_mm":60,"thickness_mm":2,'
+        '"bend_radius_mm":2,"k_factor":0.4,"bends":[]}'
+    )
+
+    class _TxDoc(_FakeDoc):
+        def __init__(self) -> None:
+            super().__init__()
+            self.UndoMode = 1
+            self.aborted = False
+
+        def openTransaction(self, _name: str) -> None:
+            pass
+
+        def abortTransaction(self) -> None:
+            self.aborted = True
+
+        def commitTransaction(self) -> None:
+            pass
+
+    tx_doc = _TxDoc()
+    monkeypatch.setattr(sm_mod, "resolve_document", lambda _name: tx_doc)
+    monkeypatch.setattr(
+        sm_mod, "resolve_body", lambda _d, _b, create_if_missing=False: manifest_body
+    )
+    with pytest.raises(ValueError, match="Mixing backend='sheetmetal_addon'"):
+        sm_mod.handle_sheet_metal_flange(
+            {
+                "edge_side": "+X",
+                "flange_length_mm": 20.0,
+                "bend_radius_mm": 2.0,
+                "backend": "sheetmetal_addon",
+            }
+        )
+    assert tx_doc.aborted is True
+
+    # 6. Non-manifest body without BaseFeature must NOT silently discard addon_shape
+    non_manifest_body = _FakeBody()
+    tx_doc2 = _TxDoc()
+    monkeypatch.setattr(sm_mod, "resolve_document", lambda _name: tx_doc2)
+    monkeypatch.setattr(
+        sm_mod, "resolve_body", lambda _d, _b, create_if_missing=False: non_manifest_body
+    )
+    with pytest.raises(RuntimeError, match="no BaseFeature"):
+        sm_mod.handle_sheet_metal_flange(
+            {
+                "edge_side": "+X",
+                "flange_length_mm": 20.0,
+                "bend_radius_mm": 2.0,
+                "backend": "sheetmetal_addon",
+            }
+        )
+    assert tx_doc2.aborted is True
