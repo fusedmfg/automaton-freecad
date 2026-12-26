@@ -13,6 +13,7 @@ from dataclasses import dataclass, field
 
 _MM_TO_PT = 72.0 / 25.4
 _BEZIER_K = 0.55228475
+_MAX_SCANLINES = 10_000
 
 _LINE_STYLES = ("solid", "hidden", "center", "phantom")
 
@@ -123,10 +124,17 @@ def hatch_polygon_rings(
         return []
 
     k_start = math.floor(y_min / step)
+    y_first = k_start * step + 0.5 * step
+    while y_first <= y_min:
+        y_first += step
+    est_scanlines = 0 if y_first >= y_max else math.floor((y_max - y_first) / step) + 1
+    if est_scanlines > _MAX_SCANLINES:
+        raise ValueError(
+            f"Hatch spacing {step} produces {est_scanlines} scanlines "
+            f"(limit {_MAX_SCANLINES}); increase hatch_spacing_mm."
+        )
     scan_ys: list[float] = []
-    y_k = k_start * step + 0.5 * step
-    while y_k <= y_min:
-        y_k += step
+    y_k = y_first
     while y_k < y_max:
         scan_ys.append(y_k)
         y_k += step
@@ -1116,31 +1124,15 @@ def append_center_line(
 # ---------------------------------------------------------------------------
 
 
-def pdf_escape(text: str) -> str:
-    """Normalize Unicode engineering glyphs to strictly ASCII WinAnsi PDF string text."""
-    normalized = (
-        str(text)
-        .replace("\r", " ")
-        .replace("\n", " ")
-        .replace("\u00b5m", "um")
-        .replace("\u03bcm", "um")
-        .replace("\u00b5", "um")
-        .replace("\u03bc", "um")
-        .replace("\u00b0", " deg")
-        .replace("\u00b1", "+/-")
-        .replace("\u00f8", "DIA ")
-        .replace("\u00d8", "DIA ")
-    )
-    ascii_text = normalized.encode("ascii", errors="replace").decode("ascii")
-    return ascii_text.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
+def _strip_control_chars(text: str) -> str:
+    """Replace ASCII control chars (0x00-0x1F, 0x7F) with spaces."""
+    return "".join(" " if (ord(ch) < 32 or ord(ch) == 127) else ch for ch in str(text))
 
 
-def _sanitize_dxf_text(text: str) -> str:
+def _normalize_ascii_text(text: str) -> str:
+    cleaned = _strip_control_chars(text)
     normalized = (
-        str(text)
-        .replace("\r", " ")
-        .replace("\n", " ")
-        .replace("\u00b5m", "um")
+        cleaned.replace("\u00b5m", "um")
         .replace("\u03bcm", "um")
         .replace("\u00b5", "um")
         .replace("\u03bc", "um")
@@ -1150,6 +1142,16 @@ def _sanitize_dxf_text(text: str) -> str:
         .replace("\u00d8", "DIA ")
     )
     return normalized.encode("ascii", errors="replace").decode("ascii")
+
+
+def pdf_escape(text: str) -> str:
+    """Normalize Unicode engineering glyphs to strictly ASCII WinAnsi PDF string text."""
+    ascii_text = _normalize_ascii_text(text)
+    return ascii_text.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
+
+
+def _sanitize_dxf_text(text: str) -> str:
+    return _normalize_ascii_text(text)
 
 
 def _pdf_arc_ops(cx: float, cy: float, r: float, start_deg: float, end_deg: float) -> list[str]:
@@ -1194,29 +1196,50 @@ def _pdf_circle_ops(cx: float, cy: float, r: float) -> list[str]:
     ]
 
 
+def _validate_color_rgb(color: tuple[float, float, float], label: str) -> None:
+    if len(color) != 3:
+        raise ValueError(f"{label} must have 3 channels.")
+    for idx, ch in enumerate(color):
+        _require_finite_scalar(ch, f"{label}[{idx}]")
+
+
 def _validate_scene_finite(scene: DrawingScene) -> None:
-    _require_finite_scalar(scene.width_mm, "scene.width_mm")
-    _require_finite_scalar(scene.height_mm, "scene.height_mm")
+    w = _require_finite_scalar(scene.width_mm, "scene.width_mm")
+    h = _require_finite_scalar(scene.height_mm, "scene.height_mm")
+    if w <= 0.0 or h <= 0.0:
+        raise ValueError(f"scene dimensions must be positive (got {w} x {h}).")
     for ln in scene.lines:
         _validate_pt(ln.x1, ln.y1, "line.p1")
         _validate_pt(ln.x2, ln.y2, "line.p2")
+        _require_finite_scalar(ln.width_mm, "line.width_mm")
+        _validate_color_rgb(ln.color_rgb, "line.color_rgb")
     for poly in scene.polylines:
         for pt in poly.points:
             _validate_pt(pt[0], pt[1], "polyline.pt")
+        _require_finite_scalar(poly.width_mm, "polyline.width_mm")
+        _validate_color_rgb(poly.color_rgb, "polyline.color_rgb")
     for c in scene.circles:
         _validate_pt(c.cx, c.cy, "circle.center")
         _require_finite_scalar(c.r, "circle.r")
+        _require_finite_scalar(c.width_mm, "circle.width_mm")
+        _validate_color_rgb(c.color_rgb, "circle.color_rgb")
     for a in scene.arcs:
         _validate_pt(a.cx, a.cy, "arc.center")
         _require_finite_scalar(a.r, "arc.r")
         _require_finite_scalar(a.start_deg, "arc.start_deg")
         _require_finite_scalar(a.end_deg, "arc.end_deg")
+        _require_finite_scalar(a.width_mm, "arc.width_mm")
+        _validate_color_rgb(a.color_rgb, "arc.color_rgb")
     for fp in scene.filled_polys:
         for pt in fp.points:
             _validate_pt(pt[0], pt[1], "filled_poly.pt")
+        _validate_color_rgb(fp.color_rgb, "filled_poly.color_rgb")
     for txt in scene.texts:
         _validate_pt(txt.x, txt.y, "text.pos")
-        _require_finite_scalar(txt.size_pt, "text.size_pt")
+        size_pt = _require_finite_scalar(txt.size_pt, "text.size_pt")
+        if size_pt <= 0.0:
+            raise ValueError(f"text.size_pt must be positive (got {size_pt}).")
+        _validate_color_rgb(txt.color_rgb, "text.color_rgb")
 
 
 def build_pdf_bytes(scene: DrawingScene) -> bytes:
@@ -1280,10 +1303,11 @@ def build_pdf_bytes(scene: DrawingScene) -> bytes:
     if scene.texts:
         ops.append("[] 0 d")
         for txt in scene.texts:
-            esc = pdf_escape(txt.text)
+            raw_ascii = _normalize_ascii_text(txt.text)
+            esc = raw_ascii.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
             tx_pt = txt.x * _MM_TO_PT
             if txt.align == "center":
-                tx_pt -= 0.28 * txt.size_pt * len(esc)
+                tx_pt -= 0.28 * txt.size_pt * len(raw_ascii)
             ty_pt = txt.y * _MM_TO_PT
             ops.append(f"{txt.color_rgb[0]:.2f} {txt.color_rgb[1]:.2f} {txt.color_rgb[2]:.2f} rg")
             ops.append(f"BT /F1 {txt.size_pt:.1f} Tf {tx_pt:.2f} {ty_pt:.2f} Td ({esc}) Tj ET")
@@ -1414,10 +1438,11 @@ def build_svg_text(scene: DrawingScene) -> str:
     for txt in scene.texts:
         size_mm = txt.size_pt * (25.4 / 72.0)
         anchor = ' text-anchor="middle"' if txt.align == "center" else ""
+        clean_svg = _strip_control_chars(txt.text)
         parts.append(
             f'<text x="{txt.x:.2f}" y="{flip_y(txt.y):.2f}" '
             f'font-family="Helvetica,Arial,sans-serif" font-size="{size_mm:.2f}"{anchor} '
-            f'fill="{_svg_hex(txt.color_rgb)}">{html.escape(str(txt.text))}</text>'
+            f'fill="{_svg_hex(txt.color_rgb)}">{html.escape(clean_svg)}</text>'
         )
 
     parts.append("</svg>\n")
@@ -1595,6 +1620,9 @@ def build_dxf_text(scene: DrawingScene) -> str:
     for poly in scene.polylines:
         if len(poly.points) < 2:
             continue
+        p0 = poly.points[0]
+        if all(math.hypot(px - p0[0], py - p0[1]) <= 1e-6 for px, py in poly.points[1:]):
+            continue
         lines.extend(
             [
                 "0",
@@ -1657,6 +1685,26 @@ def build_dxf_text(scene: DrawingScene) -> str:
     for a in scene.arcs:
         sweep = a.end_deg - a.start_deg
         if a.r <= 1e-6 or abs(sweep) <= 1e-6:
+            continue
+        if abs(sweep) >= 359.99:
+            lines.extend(
+                [
+                    "0",
+                    "CIRCLE",
+                    "8",
+                    a.layer,
+                    "6",
+                    _DXF_LTYPE_BY_STYLE.get(a.style, "CONTINUOUS"),
+                    "10",
+                    f"{a.cx:.4f}",
+                    "20",
+                    f"{a.cy:.4f}",
+                    "30",
+                    "0.0",
+                    "40",
+                    f"{a.r:.4f}",
+                ]
+            )
             continue
         start_d = a.start_deg % 360.0
         end_d = a.end_deg % 360.0
@@ -1750,6 +1798,19 @@ def build_dxf_text(scene: DrawingScene) -> str:
                 clean,
             ]
         )
+        if txt.align == "center":
+            lines.extend(
+                [
+                    "72",
+                    "1",
+                    "11",
+                    f"{txt.x:.4f}",
+                    "21",
+                    f"{txt.y:.4f}",
+                    "31",
+                    "0.0",
+                ]
+            )
 
     lines.extend(["0", "ENDSEC", "0", "EOF", ""])
     return "\n".join(lines)

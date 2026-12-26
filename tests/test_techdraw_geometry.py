@@ -301,3 +301,86 @@ def test_invalid_gdt_characteristic_raises() -> None:
     scene = geom.DrawingScene(width_mm=100.0, height_mm=100.0)
     with pytest.raises(ValueError):
         geom.append_gdt_glyph(scene, "bogus", 10.0, 10.0, 7.0)
+
+
+def test_all_14_gdt_glyphs_emit_non_empty_geometry() -> None:
+    for ch in ALL_GDT_CHARACTERISTICS:
+        scene = geom.DrawingScene(width_mm=100.0, height_mm=100.0)
+        geom.append_gdt_glyph(scene, ch, 10.0, 10.0, 7.0)
+        total = (
+            len(scene.lines)
+            + len(scene.polylines)
+            + len(scene.circles)
+            + len(scene.arcs)
+            + len(scene.filled_polys)
+        )
+        assert total > 0, f"GD&T glyph '{ch}' emitted zero primitives"
+
+
+def test_hatch_max_scanlines_guard() -> None:
+    outer = [(0.0, 0.0), (100.0, 0.0), (100.0, 100.0), (0.0, 100.0)]
+    with pytest.raises(ValueError, match="scanlines"):
+        geom.hatch_polygon_rings([outer], spacing=0.001, angle_deg=0.0)
+
+
+def test_dxf_r12_full_arc_center_text_zero_polyline_and_structure() -> None:
+    scene = geom.DrawingScene(width_mm=200.0, height_mm=150.0)
+    scene.add_arc(50.0, 50.0, 10.0, 0.0, 360.0, layer="ANNOTATIONS")
+    scene.add_polyline([(10.0, 10.0), (10.0, 10.0), (10.0, 10.0)], layer="VISIBLE")
+    scene.add_text(100.0, 75.0, "CENTERED", layer="ANNOTATIONS", size_pt=8.0, align="center")
+    scene.add_text(20.0, 20.0, 'A<B>&"C"\x00\x07\t\x7fD', layer="ANNOTATIONS", size_pt=8.0)
+
+    dxf = geom.build_dxf_text(scene)
+    pairs = dxf.rstrip("\n").split("\n")
+    assert len(pairs) % 2 == 0
+
+    # Full 360-degree arc emits CIRCLE rather than degenerate ARC
+    assert "\n0\nCIRCLE\n" in dxf
+    assert "\n0\nARC\n" not in dxf
+    # Zero-length polyline is omitted
+    assert "\n0\nPOLYLINE\n" not in dxf
+    # Centered DXF TEXT emits group 72 = 1 with alignment point 11/21/31
+    assert "\n72\n1\n11\n100.0000\n21\n75.0000\n31\n0.0\n" in dxf
+    # Control chars stripped
+    for bad_ch in ("\x00", "\x07", "\t", "\x7f"):
+        assert bad_ch not in dxf
+
+    # Validate SVG XML escaping and control-char sanitization
+    svg = geom.build_svg_text(scene)
+    root = ET.fromstring(svg)
+    assert root.tag.endswith("svg")
+    assert "A&lt;B&gt;&amp;&quot;C&quot;" in svg
+    for bad_ch in ("\x00", "\x07", "\t", "\x7f"):
+        assert bad_ch not in svg
+
+    # Verify PDF strips control chars and uses unescaped length for center alignment
+    pdf_txt = geom.build_pdf_bytes(scene).decode("ascii")
+    for bad_ch in ("\x00", "\x07", "\t", "\x7f"):
+        assert bad_ch not in pdf_txt
+    s_esc = geom.DrawingScene(width_mm=200.0, height_mm=150.0)
+    s_esc.add_text(100.0, 75.0, "(A\\B)", layer="ANNOTATIONS", size_pt=10.0, align="center")
+    esc_pdf = geom.build_pdf_bytes(s_esc).decode("ascii")
+    # Raw ASCII length is 5 ("(A\B)"), so x_pt = 100 * 72/25.4 - 0.28 * 10 * 5 = 269.46
+    expected_x = 100.0 * (72.0 / 25.4) - 0.28 * 10.0 * 5
+    assert f"BT /F1 10.0 Tf {expected_x:.2f} " in esc_pdf
+
+
+def test_validate_scene_extended_bounds_and_finiteness() -> None:
+    s_bad_dim = geom.DrawingScene(width_mm=0.0, height_mm=100.0)
+    with pytest.raises(ValueError):
+        geom.build_pdf_bytes(s_bad_dim)
+
+    s_bad_w = geom.DrawingScene(width_mm=100.0, height_mm=100.0)
+    s_bad_w.add_line(0.0, 0.0, 10.0, 10.0, width_mm=float("inf"))
+    with pytest.raises(ValueError):
+        geom.build_svg_text(s_bad_w)
+
+    s_bad_c = geom.DrawingScene(width_mm=100.0, height_mm=100.0)
+    s_bad_c.add_line(0.0, 0.0, 10.0, 10.0, color_rgb=(0.0, float("nan"), 0.0))
+    with pytest.raises(ValueError):
+        geom.build_dxf_text(s_bad_c)
+
+    s_bad_t = geom.DrawingScene(width_mm=100.0, height_mm=100.0)
+    s_bad_t.add_text(10.0, 10.0, "hi", size_pt=0.0)
+    with pytest.raises(ValueError):
+        geom.build_pdf_bytes(s_bad_t)

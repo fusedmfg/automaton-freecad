@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import re
+import subprocess
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
@@ -224,6 +225,19 @@ def test_live_phase5_techdraw_section_detail_annotations_and_exports(tmp_path: P
         assert det.scale == pytest.approx(sec.scale * 2.0)
         assert det.clipped_segment_count > 0
 
+        # Verify mixed explicit + view_name modes are rejected
+        with pytest.raises(BridgeError):
+            bridge.call(
+                "add_drawing_center_mark",
+                {
+                    "view_name": top_view.name,
+                    "x_mm": 60.0,
+                    "y_mm": 60.0,
+                    "page_name": drawing.page_name,
+                    "document_name": doc.name,
+                },
+            )
+
         # Auto center marks on top view (counterbore r=12 & through hole r=8 deduped to outer r=12)
         cm_auto = DrawingCenterMarkResult.model_validate(
             bridge.call(
@@ -292,7 +306,32 @@ def test_live_phase5_techdraw_section_detail_annotations_and_exports(tmp_path: P
                 },
             )
 
+        with pytest.raises(BridgeError):
+            bridge.call(
+                "add_drawing_center_line",
+                {
+                    "view_name": top_view.name,
+                    "start_mm": [10.0, 10.0],
+                    "end_mm": [20.0, 10.0],
+                    "page_name": drawing.page_name,
+                    "document_name": doc.name,
+                },
+            )
+
         # GD&T validation + full FCF
+        with pytest.raises(BridgeError):
+            bridge.call(
+                "add_drawing_gdt",
+                {
+                    "characteristic": "position",
+                    "tolerance_mm": 0.05,
+                    "target_x_mm": top_view.x_mm,
+                    "target_y_mm": top_view.y_mm,
+                    "datums": ["A", "A"],
+                    "page_name": drawing.page_name,
+                    "document_name": doc.name,
+                },
+            )
         with pytest.raises(BridgeError):
             bridge.call(
                 "add_drawing_gdt",
@@ -430,18 +469,22 @@ def test_live_phase5_techdraw_section_detail_annotations_and_exports(tmp_path: P
         assert "SECTION A-A" in pdf_text
         assert r"DETAIL B \(2:1\)" in pdf_text
         assert "Ra 1.6-3.2 um" in pdf_text
+        assert "(0.05)" in pdf_text
+        for datum_lbl in ("(A)", "(B)", "(C)"):
+            assert datum_lbl in pdf_text
 
-        # SVG checks + verify NO hatch line midpoint sits inside the section view hole
+        # SVG checks
         svg_text = svg_path.read_text(encoding="utf-8")
         root = ET.fromstring(svg_text)
         assert root.tag.endswith("svg")
         assert "SECTION A-A" in svg_text
         assert "DETAIL B (2:1)" in svg_text
         assert "Ra 1.6-3.2 um" in svg_text
+        assert ">0.05</text>" in svg_text
         assert 'stroke-dasharray="5,1.2,1,1.2"' in svg_text
         assert 'stroke-dasharray="6,1.2,1,1.2,1,1.2"' in svg_text
 
-        # DXF R12 checks
+        # DXF R12 structural validity & entity parity checks
         dxf_text = dxf_path.read_text(encoding="ascii")
         assert "AC1009" in dxf_text
         assert "$INSUNITS\n70\n4" in dxf_text
@@ -459,6 +502,188 @@ def test_live_phase5_techdraw_section_detail_annotations_and_exports(tmp_path: P
         assert "SECTION A-A" in dxf_text
         assert "DETAIL B (2:1)" in dxf_text
         assert "Ra 1.6-3.2 um" in dxf_text
+        assert "\n1\n0.05\n" in dxf_text
+
+        dxf_pairs = dxf_text.rstrip("\n").split("\n")
+        assert len(dxf_pairs) % 2 == 0
+        codes = [(dxf_pairs[i], dxf_pairs[i + 1]) for i in range(0, len(dxf_pairs), 2)]
+        assert sum(1 for c, v in codes if (c, v) == ("0", "SECTION")) == sum(
+            1 for c, v in codes if (c, v) == ("0", "ENDSEC")
+        )
+        assert sum(1 for c, v in codes if (c, v) == ("0", "TABLE")) == sum(
+            1 for c, v in codes if (c, v) == ("0", "ENDTAB")
+        )
+        assert sum(1 for c, v in codes if (c, v) == ("0", "POLYLINE")) == sum(
+            1 for c, v in codes if (c, v) == ("0", "SEQEND")
+        )
+
+        # Verify LTYPE and LAYER table 70 counts match emitted records
+        table_idx = 0
+        while table_idx < len(codes):
+            if codes[table_idx] == ("0", "TABLE"):
+                t_name = codes[table_idx + 1][1]
+                declared = int(codes[table_idx + 2][1])
+                j = table_idx + 3
+                actual = 0
+                while codes[j] != ("0", "ENDTAB"):
+                    if codes[j] == ("0", t_name):
+                        actual += 1
+                    j += 1
+                assert actual == declared, (
+                    f"DXF TABLE {t_name}: declared={declared} actual={actual}"
+                )
+                table_idx = j
+            table_idx += 1
+
+        # Parse HATCH polylines and verify:
+        # 1) NO hatch segment midpoint inside Section A-A hole (310, 180, r=9.6 mm)
+        # 2) Detail B (310, 85, r=28.0 mm) contains magnified HATCH segments inside its border
+        hatch_segments: list[tuple[tuple[float, float], tuple[float, float]]] = []
+        idx = 0
+        while idx < len(codes):
+            if codes[idx] == ("0", "POLYLINE"):
+                layer = ""
+                pts: list[tuple[float, float]] = []
+                idx += 1
+                while idx < len(codes) and codes[idx] != ("0", "SEQEND"):
+                    if codes[idx][0] == "8" and not layer:
+                        layer = codes[idx][1]
+                    elif codes[idx] == ("0", "VERTEX"):
+                        vx_p = vy_p = None
+                        idx += 1
+                        while idx < len(codes) and codes[idx][0] != "0":
+                            if codes[idx][0] == "10":
+                                vx_p = float(codes[idx][1])
+                            elif codes[idx][0] == "20":
+                                vy_p = float(codes[idx][1])
+                            idx += 1
+                        if vx_p is not None and vy_p is not None:
+                            pts.append((vx_p, vy_p))
+                        continue
+                    idx += 1
+                if layer == "HATCH" and len(pts) >= 2:
+                    for k in range(len(pts) - 1):
+                        hatch_segments.append((pts[k], pts[k + 1]))
+            idx += 1
+
+        sec_a_hatches = [
+            seg
+            for seg in hatch_segments
+            if 275.0 <= 0.5 * (seg[0][0] + seg[1][0]) <= 345.0
+            and 150.0 <= 0.5 * (seg[0][1] + seg[1][1]) <= 210.0
+        ]
+        assert len(sec_a_hatches) >= 5
+        for (x0, y0), (x1, y1) in sec_a_hatches:
+            mx, my = 0.5 * (x0 + x1), 0.5 * (y0 + y1)
+            assert ((mx - 310.0) ** 2 + (my - 180.0) ** 2) ** 0.5 >= 9.0, (
+                f"Section A-A hatch crossed hole interior: ({mx:.2f}, {my:.2f})"
+            )
+
+        det_b_hatches = [
+            seg
+            for seg in hatch_segments
+            if (
+                (0.5 * (seg[0][0] + seg[1][0]) - 310.0) ** 2
+                + (0.5 * (seg[0][1] + seg[1][1]) - 85.0) ** 2
+            )
+            ** 0.5
+            <= 28.5
+        ]
+        assert len(det_b_hatches) > 0
+
+        # Verify scaled section hatch spacing stays in sheet mm (not scaled by v_scale)
+        scale_doc = DocumentSummary.model_validate(
+            bridge.call("new_document", {"name": "HatchScaleDoc"})
+        )
+        bridge.call(
+            "extrude_box",
+            {
+                "length_mm": 20.0,
+                "width_mm": 20.0,
+                "height_mm": 20.0,
+                "body_name": "Cube",
+                "document_name": scale_doc.name,
+            },
+        )
+        scale_dwg = DrawingResult.model_validate(
+            bridge.call(
+                "new_drawing", {"template": "A4_Landscape", "document_name": scale_doc.name}
+            )
+        )
+        sec_scaled = SectionViewResult.model_validate(
+            bridge.call(
+                "add_section_view",
+                {
+                    "source_objects": ["Cube"],
+                    "plane": "XY",
+                    "offset_mm": 10.0,
+                    "scale": 2.0,
+                    "hatch_spacing_mm": 4.0,
+                    "hatch_angle_deg": 0.0,
+                    "x_mm": 140.0,
+                    "y_mm": 100.0,
+                    "page_name": scale_dwg.page_name,
+                    "document_name": scale_doc.name,
+                },
+            )
+        )
+        assert sec_scaled.hatch_line_count == 10  # 40 mm sheet height / 4.0 mm sheet spacing = 10
+        scaled_dxf = tmp_path / "scaled_hatch.dxf"
+        bridge.call(
+            "export_drawing",
+            {
+                "output_path": str(scaled_dxf),
+                "page_name": scale_dwg.page_name,
+                "document_name": scale_doc.name,
+            },
+        )
+        # Ensure atomic overwrite preserves file on valid re-export
+        prior_bytes = scaled_dxf.read_bytes()
+        with pytest.raises(BridgeError):
+            bridge.call(
+                "export_drawing",
+                {
+                    "output_path": str(scaled_dxf),
+                    "format": "svg",  # mismatch with .dxf
+                    "page_name": scale_dwg.page_name,
+                    "document_name": scale_doc.name,
+                },
+            )
+        assert scaled_dxf.read_bytes() == prior_bytes
+        bridge.call("close_document", {"name": scale_doc.name})
+
+        # Verify genuine legacy AutomatonDrawingSpec JSON (missing view_kind & Phase 5 arrays)
+        inst = discover_freecad_cmd()
+        assert inst is not None
+        worker_dir = Path(__file__).resolve().parents[1] / "src" / "automaton_freecad" / "worker"
+        legacy_pdf = tmp_path / "legacy.pdf"
+        legacy_script = (
+            f"import json, sys; sys.path.insert(0, {str(worker_dir)!r}); "
+            "import FreeCAD, techdraw; "
+            "doc = FreeCAD.newDocument('LegDoc'); "
+            "b = doc.addObject('Part::Box', 'Box'); b.Length = 20; b.Width = 10; b.Height = 5; "
+            "doc.recompute(); "
+            "dwg = techdraw.handle_new_drawing("
+            "{'template': 'A4_Landscape', 'document_name': doc.Name}); "
+            "page = doc.getObject(dwg['page_name']); "
+            "legacy = {'template': 'A4_Landscape', 'width_mm': 297.0, 'height_mm': 210.0, "
+            "'title': 'Legacy', 'author': 'Test', 'scale': 1.0, "
+            "'views': [{'name': 'View_front', 'view_type': 'front', 'x_mm': 140.0, 'y_mm': 110.0, "
+            "'scale': 1.0, 'source_names': ['Box']}], 'dimensions': [], 'bom_rows': []}; "
+            "setattr(page, techdraw.SPEC_PROP, json.dumps(legacy)); "
+            f"res = techdraw.handle_export_drawing({{'output_path': {str(legacy_pdf)!r}, "
+            "'page_name': page.Name, 'document_name': doc.Name}); "
+            "assert res['view_count'] == 1 and res['hatch_line_count'] == 0 "
+            "and res['annotation_count'] == 0 and res['size_bytes'] > 300, res"
+        )
+        proc = subprocess.run(
+            [str(inst.cmd_path), "-c", legacy_script],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert proc.returncode == 0, f"Legacy spec export failed:\n{proc.stdout}\n{proc.stderr}"
+        assert legacy_pdf.is_file() and legacy_pdf.stat().st_size > 300
 
         bridge.call("close_document", {"name": doc.name})
     finally:

@@ -10,6 +10,7 @@ import glob
 import json
 import math
 import os
+import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -632,11 +633,14 @@ def _render_view_data(
         vn_list = [float(c) for c in v_entry["view_normal"]]
         origin_t = (origin_list[0], origin_list[1], origin_list[2])
         vn_t = (vn_list[0], vn_list[1], vn_list[2])
+        if v_scale <= 0.0:
+            raise ValueError(f"Section view '{name}' has non-positive scale ({v_scale}).")
+        model_hatch_spacing = float(v_entry.get("hatch_spacing_mm", 2.5)) / v_scale
         sec = _compute_section_geometry(
             compound,
             origin_t,
             vn_t,
-            float(v_entry.get("hatch_spacing_mm", 2.5)),
+            model_hatch_spacing,
             float(v_entry.get("hatch_angle_deg", 45.0)),
         )
         bounds_src = sec["visible"] + sec["hidden"] + sec["cut_boundaries"]
@@ -1093,8 +1097,11 @@ def _detect_view_circles_sheet_mm(
                 r_sheet = float(curve.Radius) * v_scale
                 if r_sheet < min_radius_mm:
                     continue
-                sx = vx + (float(curve.Center.x) - ox) * v_scale
-                sy = vy + (float(curve.Center.y) - oy) * v_scale
+                cp = getattr(curve, "Location", None)
+                if cp is None:
+                    cp = curve.Center
+                sx = vx + (float(cp.x) - ox) * v_scale
+                sy = vy + (float(cp.y) - oy) * v_scale
                 raw.append((sx, sy, r_sheet))
 
         if view_kind == "section":
@@ -1122,7 +1129,9 @@ def _detect_view_circles_sheet_mm(
                         r_sheet = float(curve.Radius) * v_scale
                         if r_sheet < min_radius_mm:
                             continue
-                        cp = curve.Center
+                        cp = getattr(curve, "Location", None)
+                        if cp is None:
+                            cp = curve.Center
                         c3 = (float(cp.x), float(cp.y), float(cp.z))
                         sx = vx + (_dot3(c3, u_axis) - ox) * v_scale
                         sy = vy + (_dot3(c3, v_axis) - oy) * v_scale
@@ -1212,9 +1221,9 @@ def handle_new_drawing(params: dict[str, Any]) -> dict[str, Any]:
             "height_mm": height_mm,
             "title": title,
         }
-    except Exception:
+    except Exception as exc:
         if tx_open:
-            abort_transaction_safely(doc)
+            abort_transaction_safely(doc, cause=exc)
         raise
 
 
@@ -1325,9 +1334,9 @@ def handle_add_drawing_views(params: dict[str, Any]) -> dict[str, Any]:
             "scale": float(scale),
             "views_added": views_added,
         }
-    except Exception:
+    except Exception as exc:
         if tx_open:
-            abort_transaction_safely(doc)
+            abort_transaction_safely(doc, cause=exc)
         raise
 
 
@@ -1395,16 +1404,19 @@ def handle_add_section_view(params: dict[str, Any]) -> dict[str, Any]:
         sources = _expand_source_objects(doc, source_names_req)
         compound = _shapes_compound(sources)
 
-        sec = _compute_section_geometry(
-            compound, origin_tuple, vn_tuple, hatch_spacing_mm, hatch_angle_deg
-        )
-
         if explicit_scale is not None:
             v_scale = explicit_scale
         elif parent_entry is not None:
             v_scale = float(parent_entry.get("scale", spec.get("scale", 1.0)))
         else:
             v_scale = float(spec.get("scale", 1.0))
+        if v_scale <= 0.0:
+            raise ValueError(f"Section view scale must be positive (got {v_scale}).")
+
+        model_hatch_spacing = hatch_spacing_mm / v_scale
+        sec = _compute_section_geometry(
+            compound, origin_tuple, vn_tuple, model_hatch_spacing, hatch_angle_deg
+        )
 
         auto_x, auto_y = _auto_view_position(spec)
         vx = require_finite(x_raw, "x_mm") if x_raw is not None else auto_x
@@ -1453,9 +1465,9 @@ def handle_add_section_view(params: dict[str, Any]) -> dict[str, Any]:
             "cut_face_count": int(sec["cut_face_count"]),
             "hatch_line_count": int(sec["hatch_line_count"]),
         }
-    except Exception:
+    except Exception as exc:
         if tx_open:
-            abort_transaction_safely(doc)
+            abort_transaction_safely(doc, cause=exc)
         raise
 
 
@@ -1550,9 +1562,9 @@ def handle_add_detail_view(params: dict[str, Any]) -> dict[str, Any]:
             "detail_radius_mm": detail_r,
             "clipped_segment_count": int(clipped_seg_count),
         }
-    except Exception:
+    except Exception as exc:
         if tx_open:
-            abort_transaction_safely(doc)
+            abort_transaction_safely(doc, cause=exc)
         raise
 
 
@@ -1576,6 +1588,8 @@ def handle_add_drawing_center_mark(params: dict[str, Any]) -> dict[str, Any]:
     document_name = params.get("document_name")
 
     explicit_mode = x_raw is not None or y_raw is not None
+    if explicit_mode and view_name is not None:
+        raise ValueError("Specify either view_name or explicit x_mm/y_mm, not both.")
     if explicit_mode and (x_raw is None or y_raw is None):
         raise ValueError("Specify both x_mm and y_mm for an explicit center mark.")
     if not explicit_mode and not view_name:
@@ -1643,9 +1657,9 @@ def handle_add_drawing_center_mark(params: dict[str, Any]) -> dict[str, Any]:
             "marks_added": marks_added,
             "total_center_marks": len(existing),
         }
-    except Exception:
+    except Exception as exc:
         if tx_open:
-            abort_transaction_safely(doc)
+            abort_transaction_safely(doc, cause=exc)
         raise
 
 
@@ -1665,6 +1679,8 @@ def handle_add_drawing_center_line(params: dict[str, Any]) -> dict[str, Any]:
     document_name = params.get("document_name")
 
     explicit_mode = start_raw is not None or end_raw is not None
+    if explicit_mode and view_name is not None:
+        raise ValueError("Specify either view_name or explicit start_mm/end_mm, not both.")
     if explicit_mode and (start_raw is None or end_raw is None):
         raise ValueError("Specify both start_mm and end_mm for an explicit center line.")
     if not explicit_mode and not view_name:
@@ -1738,9 +1754,9 @@ def handle_add_drawing_center_line(params: dict[str, Any]) -> dict[str, Any]:
             "lines_added": lines_added,
             "total_center_lines": len(existing),
         }
-    except Exception:
+    except Exception as exc:
         if tx_open:
-            abort_transaction_safely(doc)
+            abort_transaction_safely(doc, cause=exc)
         raise
 
 
@@ -1765,12 +1781,23 @@ def handle_add_drawing_gdt(params: dict[str, Any]) -> dict[str, Any]:
     raw_datums = params.get("datums")
     datums: list[str] = []
     if raw_datums is not None:
-        if not isinstance(raw_datums, (list, tuple)) or not (1 <= len(raw_datums) <= 3):
-            raise ValueError("datums must contain 1 to 3 single uppercase letters A-Z.")
-        for d in raw_datums:
-            if not isinstance(d, str) or len(d) != 1 or not ("A" <= d <= "Z"):
-                raise ValueError(f"Invalid datum '{d!r}': must be a single uppercase letter A-Z.")
-            datums.append(d)
+        if not isinstance(raw_datums, (list, tuple)):
+            raise ValueError("datums must be a list of 1 to 3 single uppercase letters A-Z.")
+        if len(raw_datums) == 0:
+            raw_datums = None
+        else:
+            if not (1 <= len(raw_datums) <= 3):
+                raise ValueError("datums must contain 1 to 3 single uppercase letters A-Z.")
+            seen_datums: set[str] = set()
+            for d in raw_datums:
+                if not isinstance(d, str) or len(d) != 1 or not ("A" <= d <= "Z"):
+                    raise ValueError(
+                        f"Invalid datum '{d!r}': must be a single uppercase letter A-Z."
+                    )
+                if d in seen_datums:
+                    raise ValueError(f"Duplicate datum '{d}' is not allowed in datums.")
+                seen_datums.add(d)
+                datums.append(d)
 
     raw_mods = params.get("datum_modifiers")
     datum_modifiers: list[str] = []
@@ -1861,9 +1888,9 @@ def handle_add_drawing_gdt(params: dict[str, Any]) -> dict[str, Any]:
             "y_mm": fy,
             "gdt_count": len(gdts),
         }
-    except Exception:
+    except Exception as exc:
         if tx_open:
-            abort_transaction_safely(doc)
+            abort_transaction_safely(doc, cause=exc)
         raise
 
 
@@ -1952,9 +1979,9 @@ def handle_add_drawing_surface_finish(params: dict[str, Any]) -> dict[str, Any]:
             "y_mm": y_mm,
             "surface_finish_count": len(sfs),
         }
-    except Exception:
+    except Exception as exc:
         if tx_open:
-            abort_transaction_safely(doc)
+            abort_transaction_safely(doc, cause=exc)
         raise
 
 
@@ -2015,9 +2042,9 @@ def handle_add_drawing_dimension(params: dict[str, Any]) -> dict[str, Any]:
             "value_mm": value_mm,
             "dimension_count": len(spec["dimensions"]),
         }
-    except Exception:
+    except Exception as exc:
         if tx_open:
-            abort_transaction_safely(doc)
+            abort_transaction_safely(doc, cause=exc)
         raise
 
 
@@ -2065,9 +2092,9 @@ def handle_add_bom_table(params: dict[str, Any]) -> dict[str, Any]:
             "row_count": len(bom["items"]),
             "total_components": int(bom["total_components"]),
         }
-    except Exception:
+    except Exception as exc:
         if tx_open:
-            abort_transaction_safely(doc)
+            abort_transaction_safely(doc, cause=exc)
         raise
 
 
@@ -2098,8 +2125,6 @@ def handle_export_drawing(params: dict[str, Any]) -> dict[str, Any]:
     spec = _load_spec(page)
 
     out_path.parent.mkdir(parents=True, exist_ok=True)
-    if out_path.exists():
-        out_path.unlink()
 
     cache: dict[str, dict[str, Any]] = {}
     rendered_views: list[dict[str, Any]] = []
@@ -2121,15 +2146,31 @@ def handle_export_drawing(params: dict[str, Any]) -> dict[str, Any]:
 
     scene = _build_drawing_scene(spec, rendered_views)
 
+    payload: bytes
     if fmt == "dxf":
-        dxf = build_dxf_text(scene)
-        out_path.write_text(dxf, encoding="ascii")
+        payload = build_dxf_text(scene).encode("ascii")
     elif fmt == "svg":
-        svg = build_svg_text(scene)
-        out_path.write_text(svg, encoding="utf-8")
+        payload = build_svg_text(scene).encode("utf-8")
     elif fmt == "pdf":
-        pdf = build_pdf_bytes(scene)
-        out_path.write_bytes(pdf)
+        payload = build_pdf_bytes(scene)
+    else:
+        raise ValueError(f"Unsupported drawing format '{fmt}'.")
+
+    if not payload:
+        raise RuntimeError(f"Drawing export produced an empty payload for format '{fmt}'.")
+
+    tmp_fd, tmp_name = tempfile.mkstemp(prefix=".automaton_draw_", suffix=ext, dir=out_path.parent)
+    tmp_path = Path(tmp_name)
+    try:
+        with os.fdopen(tmp_fd, "wb") as fh:
+            fh.write(payload)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp_path, out_path)
+    except Exception:
+        if tmp_path.exists():
+            tmp_path.unlink()
+        raise
 
     if not out_path.is_file() or out_path.stat().st_size <= 0:
         raise RuntimeError(f"Drawing export produced an empty file: {out_path}")
