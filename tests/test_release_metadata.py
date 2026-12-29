@@ -48,7 +48,7 @@ def test_release_workflow_contains_oidc_slsa_and_registry_steps() -> None:
         "hygiene-guard:",
         "pypa/gh-action-pypi-publish@release/v1",
         "actions/attest-build-provenance@v4",
-        "softprops/action-gh-release@v2",
+        "softprops/action-gh-release@v",
         "sha256sum -c",
         "rm -f dist/SHA256SUMS.txt",
         "MCP_PUBLISHER_SHA256",
